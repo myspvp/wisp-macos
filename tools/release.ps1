@@ -1,4 +1,6 @@
-# Builds the program and signs it into dist\ (wisp.exe and update.json). Publishing those two is a separate step.
+# Builds the program and signs it into dist\ (wisp.exe and update.json), then the Mac's source the same way
+# (wisp-mac.zip and update-mac.json). Publishing is a separate step: the first pair goes to the wisp-windows
+# releases, the second to wisp-macos.
 # The first run makes the signing key. Without that key no sent copy can ever be updated again.
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
@@ -23,11 +25,18 @@ try { & $cargo build --release; if ($LASTEXITCODE) { throw 'Build failed' } } fi
 $version = [regex]::Match((Get-Content "$root\Cargo.toml" -Raw), '(?m)^version = "([^"]+)"').Groups[1].Value
 $program = [IO.File]::ReadAllBytes("$root\target\release\wisp.exe")
 $key = [Security.Cryptography.CngKey]::Import([IO.File]::ReadAllBytes($keyFile), [Security.Cryptography.CngKeyBlobFormat]::EccPrivateBlob)
-$message = [byte[]]([Text.Encoding]::UTF8.GetBytes("$version`n") + $program)
-$signature = [Security.Cryptography.ECDsaCng]::new($key).SignData($message, [Security.Cryptography.HashAlgorithmName]::SHA256)
+
+# What an updater reads: the version, and a signature over the version and the file together.
+function Write-Signature([string]$name, [byte[]]$file) {
+    $message = [byte[]]([Text.Encoding]::UTF8.GetBytes("$version`n") + $file)
+    $signature = [Security.Cryptography.ECDsaCng]::new($key).SignData($message, [Security.Cryptography.HashAlgorithmName]::SHA256)
+    [IO.File]::WriteAllText("$root\dist\$name", (@{ version = $version; sig = [Convert]::ToHexString($signature) } | ConvertTo-Json -Compress))
+}
 
 New-Item -ItemType Directory -Force "$root\dist" | Out-Null
 [IO.File]::WriteAllBytes("$root\dist\wisp.exe", $program)
-[IO.File]::WriteAllText("$root\dist\update.json", (@{ version = $version; sig = [Convert]::ToHexString($signature) } | ConvertTo-Json -Compress))
+Write-Signature 'update.json' $program
+node "$root\tools\package-mac.mjs"; if ($LASTEXITCODE) { throw 'Mac package failed (is Node installed?)' }
+Write-Signature 'update-mac.json' ([IO.File]::ReadAllBytes("$root\dist\wisp-mac.zip"))
 "Signed $version into $root\dist"
 if ((Get-Content "$root\src\update.rs" -Raw) -match 'const RELEASES: &str = "";') { "Note: src\update.rs has no release address yet, this build will not update itself." }

@@ -11,4 +11,8 @@ Gerekenler: internet, birkaç GB boş yer. Betik eksikse Apple'ın komut satır�
 
 Bu sürüm bir Mac'te henüz hiç çalıştırılmadı. Sorun olursa ekranın ve Terminal yazılarının fotoğrafını gönder.
 
-Mac sürümünde olmayanlar: Chrome eklentileri, otomatik güncelleme, şifre kaydetme, site izin listesi.
+Şifreler Mac'in Anahtar Zinciri'nde saklanır. Yalnız https sitelerde ve gizli olmayan sekmelerde sorulur ve doldurulur.
+Yeni sürüm çıkınca Wisp açılışta arka planda indirip derler; bir sonraki açılışta yeni sürüm gelir.
+Güncellemeden sonra macOS şifreler için Anahtar Zinciri izni sorarsa "Her Zaman İzin Ver"e bas.
+
+Mac sürümünde olmayanlar: Chrome eklentileri, site izin listesi.

@@ -28,6 +28,8 @@ use tao::dpi::{LogicalPosition, LogicalSize};
 use tao::event::{Event, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy};
 use tao::window::{ResizeDirection, Window, WindowBuilder};
+#[cfg(windows)]
+use tao::window::Fullscreen;
 use wry::{Rect, WebContext, WebView, WebViewBuilder};
 
 use platform::Guard;
@@ -46,6 +48,8 @@ enum Msg {
     Loaded(u32),
     Icon(u32, String),
     PageFocused,
+    #[cfg(windows)]
+    Fullscreen(u32, bool), // a video asked for the whole screen, or left it
     Weights(Vec<platform::Renderer>, u64),
     Downloaded(String, String),
     Script(String), // for the toolbar page, from a callback that cannot reach it
@@ -200,20 +204,28 @@ fn new_tab_url(store: &Store, private: bool) -> String {
     format!("data:text/html;charset=utf-8,{}", encode(&html))
 }
 
+/// What the title strip and the bottom bar take from the window: nothing while a video fills the screen.
+fn edges(window: &Window) -> (f64, f64) {
+    // Windows only: the Mac window can be full screen with its bars on.
+    if cfg!(windows) && window.fullscreen().is_some() { (0.0, 0.0) } else { (TOP_H, BAR_H) }
+}
+
 fn content_bounds(window: &Window) -> Rect {
     let s = window.inner_size().to_logical::<f64>(window.scale_factor());
+    let (top, bar) = edges(window);
     Rect {
-        position: LogicalPosition::new(0.0, TOP_H).into(),
-        size: LogicalSize::new(s.width, (s.height - TOP_H - BAR_H).max(1.0)).into(),
+        position: LogicalPosition::new(0.0, top).into(),
+        size: LogicalSize::new(s.width, (s.height - top - bar).max(1.0)).into(),
     }
 }
 
 /// Same size as the page area but outside the window, so it can paint unseen.
 fn parked_bounds(window: &Window) -> Rect {
     let s = window.inner_size().to_logical::<f64>(window.scale_factor());
+    let (top, bar) = edges(window);
     Rect {
-        position: LogicalPosition::new(s.width + 100.0, TOP_H).into(),
-        size: LogicalSize::new(s.width, (s.height - TOP_H - BAR_H).max(1.0)).into(),
+        position: LogicalPosition::new(s.width + 100.0, top).into(),
+        size: LogicalSize::new(s.width, (s.height - top - bar).max(1.0)).into(),
     }
 }
 
@@ -291,6 +303,13 @@ fn make_view(e: &Engine, id: u32, url: &str, private: bool, zoom: u64, opener: O
             let _ = pc.send_event(Msg::Closed(id));
         },
     );
+    #[cfg(windows)]
+    {
+        let full = e.proxy.clone();
+        platform::on_fullscreen(&view, move |on| {
+            let _ = full.send_event(Msg::Fullscreen(id, on));
+        });
+    }
     platform::safe_browsing(&view, e.safe_browsing.get());
     let _ = view.zoom(zoom as f64 / 100.0);
     // Created hidden (it would flash at a default position), then shown outside the window.
@@ -321,7 +340,9 @@ fn shape(window: &Window, ui: &WebView, drop: Option<[f64; 4]>) {
     let scale = window.scale_factor();
     let size = window.inner_size();
     let px = |v: f64| (v * scale).round() as i32;
-    platform::cut(ui, size.width as i32, size.height as i32, px(TOP_H), px(BAR_H), drop.map(|r| r.map(px)));
+    let (top, bar) = edges(window);
+    let drop = drop.filter(|_| top > 0.0); // a video over the whole screen hides an open box too
+    platform::cut(ui, size.width as i32, size.height as i32, px(top), px(bar), drop.map(|r| r.map(px)));
 }
 
 /// The toolbar page covers the whole window and is cut to what it shows; pages sit between strip and bar.
@@ -363,6 +384,13 @@ struct App {
 
 impl App {
     fn switch(&mut self, id: u32) {
+        #[cfg(windows)]
+        if id != self.active && self.engine.window.fullscreen().is_some() {
+            if let Some(v) = self.current().and_then(|t| t.view.as_ref()) {
+                let _ = v.evaluate_script("document.exitFullscreen()");
+            }
+            self.engine.window.set_fullscreen(None);
+        }
         let zoom = self.store.settings.zoom;
         if let Some(t) = self.tabs.iter_mut().find(|t| t.id == self.active) {
             t.last_active = Instant::now();
@@ -1144,6 +1172,13 @@ fn main() {
             }
             Event::UserEvent(Msg::Weights(renderers, total)) => {
                 let _ = ui.evaluate_script(&format!("setWeights({})", app.weights(&renderers, total)));
+            }
+            #[cfg(windows)]
+            Event::UserEvent(Msg::Fullscreen(id, on)) => {
+                if id == app.active {
+                    app.engine.window.set_fullscreen(on.then_some(Fullscreen::Borderless(None)));
+                    layout(&app.engine.window, &ui, &app.tabs, app.drop);
+                }
             }
             Event::UserEvent(Msg::PageFocused) => {
                 if app.drop.is_some() && Instant::now() >= app.own_focus {

@@ -24,11 +24,15 @@ const files = [
 
 const parts = [], index = [];
 let offset = 0;
+// The real time: a build that keeps its folder between versions rebuilds what is newer than the last one.
+const now = new Date();
+const time = (now.getHours() << 11) | (now.getMinutes() << 5) | (now.getSeconds() >> 1);
+const date = ((now.getFullYear() - 1980) << 9) | ((now.getMonth() + 1) << 5) | now.getDate();
 for (const [name, data, mode = 0o100644] of files) {
   const packed = zlib.deflateRawSync(data, { level: 9 }), title = Buffer.from(`wisp-mac/${name}`);
-  // version needed, flags (UTF-8 names), deflate, time, date (1 Jan 2026), crc, sizes, name length, extra length
+  // version needed, flags (UTF-8 names), deflate, time, date, crc, sizes, name length, extra length
   const common = Buffer.alloc(26);
-  [20, 0x800, 8, 0, 0x5c21].forEach((v, i) => common.writeUInt16LE(v, i * 2));
+  [20, 0x800, 8, time, date].forEach((v, i) => common.writeUInt16LE(v, i * 2));
   [zlib.crc32(data), packed.length, data.length].forEach((v, i) => common.writeUInt32LE(v, 10 + i * 4));
   common.writeUInt16LE(title.length, 22);
   const local = Buffer.concat([Buffer.from('PK\x03\x04'), common, title, packed]);

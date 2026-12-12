@@ -2,7 +2,7 @@
 
 A small web browser written in Rust that tries to stay light on memory. Tabs and the address bar sit at the bottom, and every tab shows how much memory it is using. The interface is in Turkish.
 
-A macOS build is in the works and will have its own repository.
+There is also a [macOS version](https://github.com/myspvp/wisp-macos), not yet tested on a real Mac.
 
 ## Download
 

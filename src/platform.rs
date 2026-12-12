@@ -13,7 +13,7 @@ use webview2_com::{
     ProfileAddBrowserExtensionCompletedHandler, ProfileGetBrowserExtensionsCompletedHandler,
     CallDevToolsProtocolMethodCompletedHandler, GetNonDefaultPermissionSettingsCompletedHandler,
     SetPermissionStateCompletedHandler,
-    ClearBrowsingDataCompletedHandler, ContentLoadingEventHandler, FaviconChangedEventHandler, FocusChangedEventHandler,
+    ClearBrowsingDataCompletedHandler, ContainsFullScreenElementChangedEventHandler, ContentLoadingEventHandler, FaviconChangedEventHandler, FocusChangedEventHandler,
     GetProcessExtendedInfosCompletedHandler,
     NavigationCompletedEventHandler, NavigationStartingEventHandler,
     NewWindowRequestedEventHandler, PermissionRequestedEventHandler, SourceChangedEventHandler, WebMessageReceivedEventHandler, WebResourceRequestedEventHandler, WindowCloseRequestedEventHandler, take_pwstr,
@@ -174,6 +174,20 @@ impl Drop for Popup {
     fn drop(&mut self) {
         let _ = unsafe { self.deferral.Complete() };
     }
+}
+
+/// `on_change` hears when something on the page, a video usually, takes the whole screen or gives it back.
+pub fn on_fullscreen(view: &WebView, on_change: impl Fn(bool) + 'static) {
+    let mut token = 0i64;
+    let handler = ContainsFullScreenElementChangedEventHandler::create(Box::new(move |sender, _| {
+        if let Some(page) = sender {
+            let mut full = Default::default();
+            unsafe { page.ContainsFullScreenElement(&mut full)? };
+            on_change(full.as_bool());
+        }
+        Ok(())
+    }));
+    let _ = unsafe { view.webview().add_ContainsFullScreenElementChanged(&handler, &mut token) };
 }
 
 /// `on_url` gets every address change (also in-page ones), `on_popup` the window a page wants opened and its address,

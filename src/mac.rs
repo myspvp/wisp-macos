@@ -82,7 +82,7 @@ pub fn prepare<'a>(builder: WebViewBuilder<'a>, private: bool, opener: Option<&O
                 let store = PRIVATE_STORE.with_borrow_mut(|s| s.get_or_insert_with(|| unsafe { WKWebsiteDataStore::nonPersistentDataStore(mtm) }).clone());
                 unsafe { config.setWebsiteDataStore(&store) };
             }
-            crate::passwords::attach(&unsafe { config.userContentController() }, mtm);
+            crate::passwords::attach(&*unsafe { config.userContentController() }, mtm);
             config
         }
     };

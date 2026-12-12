@@ -5,26 +5,25 @@ use std::fs;
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
 use std::path::Path;
-#[cfg(windows)]
 use std::process::Command;
 
 use serde_json::{Value, json};
 
-/// Extensions are Chrome's; WebKit cannot load them.
-#[cfg(target_os = "macos")]
-fn tool(_name: &str, _dir: Option<&Path>, _args: &[&str]) -> Result<Vec<u8>, String> {
-    Err("Mac'te eklenti yok".into())
-}
-
-/// Runs a tool that ships with Windows, without a console window; gives what it printed.
-#[cfg(windows)]
+/// Runs a tool that ships with the system (on Windows without a console window); gives what it printed.
 fn tool(name: &str, dir: Option<&Path>, args: &[&str]) -> Result<Vec<u8>, String> {
-    let root = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
-    let mut command = Command::new(Path::new(&root).join("System32").join(name));
+    #[cfg(windows)]
+    let mut command = {
+        let root = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
+        let mut command = Command::new(Path::new(&root).join("System32").join(name));
+        command.creation_flags(0x0800_0000);
+        command
+    };
+    #[cfg(target_os = "macos")]
+    let mut command = Command::new(Path::new("/usr/bin").join(name.trim_end_matches(".exe")));
     if let Some(dir) = dir {
         command.current_dir(dir);
     }
-    let out = command.args(args).creation_flags(0x0800_0000).output().map_err(|e| e.to_string())?;
+    let out = command.args(args).output().map_err(|e| e.to_string())?;
     if out.status.success() { Ok(out.stdout) } else { Err(String::from_utf8_lossy(&out.stderr).trim().to_string()) }
 }
 
