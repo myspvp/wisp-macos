@@ -788,8 +788,12 @@ impl App {
                 // Only shows the file in its folder; downloaded files are never run from here.
                 let path = text("path");
                 if self.store.downloads().iter().any(|d| d.path == path) {
+                    // By full path: a bare name would be looked for next to the program first.
                     #[cfg(windows)]
-                    let _ = std::process::Command::new("explorer").arg(format!("/select,{path}")).spawn();
+                    {
+                        let explorer = Path::new(&std::env::var_os("SystemRoot").unwrap_or_default()).join("explorer.exe");
+                        let _ = std::process::Command::new(explorer).arg(format!("/select,{path}")).spawn();
+                    }
                     #[cfg(target_os = "macos")]
                     let _ = std::process::Command::new("open").arg("-R").arg(path).spawn();
                 }
@@ -995,6 +999,12 @@ fn local_data() -> PathBuf {
 }
 
 fn main() {
+    // The same for the libraries loaded while running (build.rs covers those loaded at start).
+    #[cfg(windows)]
+    {
+        use windows::Win32::System::LibraryLoader::{LOAD_LIBRARY_SEARCH_SYSTEM32, SetDefaultDllDirectories};
+        let _ = unsafe { SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32) };
+    }
     // On Windows still the old name, so saved records stay.
     let dir = local_data().join(if cfg!(windows) { "WeakBrowser" } else { "Wisp" });
     let store = Store::open(dir.clone());
@@ -1016,7 +1026,11 @@ fn main() {
     let mut tries = 0;
     let ui = loop {
         let ui_proxy = proxy.clone();
+        let loaded = Cell::new(false);
         let built = platform::prepare_ui(WebViewBuilder::new_with_web_context(&mut ctx))
+            // The toolbar may command the program, so it shows its own page only: a link or a file dropped on it,
+            // or anything else, must not take its place.
+            .with_navigation_handler(move |url| url == "about:blank" || !loaded.replace(true))
             .with_html(platform::ui_html(include_str!("ui.html").replace("{{INCOGNITO}}", include_str!("incognito.svg"))))
             .with_bounds(Rect {
                 position: LogicalPosition::new(0.0, 0.0).into(),
