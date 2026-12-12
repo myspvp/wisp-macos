@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="tr"><head><meta charset="utf-8"><title></title>
+<style>
+  * { margin:0; box-sizing:border-box; }
+  html { height:100%; }
+  html, body { background:#0b0b0b; color:#f2f2f2; font-family:"Segoe UI",sans-serif; }
+  body { min-height:100%; display:flex; flex-direction:column; align-items:center; justify-content:safe center; gap:10px; padding:24px 0 6vh; }
+  ::-webkit-scrollbar { width:6px; }
+  ::-webkit-scrollbar-thumb { background:#2e2e2e; border-radius:3px; }
+  #date { font-size:22px; font-weight:300; color:#8a8a8a; }
+  .p { margin-top:8px; font-size:13px; color:#b79cff; letter-spacing:1px; text-align:center; }
+  .p svg { display:block; width:46px; height:46px; margin:0 auto 6px; }
+  #tiles { display:flex; flex-wrap:wrap; justify-content:center; gap:12px; max-width:760px; margin-top:34px; }
+  #tiles a { position:relative; min-width:110px; max-width:170px; padding:14px 18px; text-align:center; text-decoration:none; color:#f2f2f2; background:#171717;
+             border:1px solid #2e2e2e; border-radius:14px; display:flex; align-items:center; justify-content:center; gap:8px; white-space:nowrap; transition:border-color .15s, transform .15s; }
+  #tiles img { width:16px; height:16px; }
+  #tiles span { overflow:hidden; text-overflow:ellipsis; }
+  #tiles a:hover { border-color:#f2f2f2; transform:translateY(-2px); }
+  .x { position:absolute; top:-7px; right:-7px; width:18px; height:18px; line-height:16px; border-radius:50%; font-weight:400; font-size:13px; cursor:pointer;
+       background:#2e2e2e; color:#f2f2f2; opacity:0; transition:opacity .15s, background .15s; }
+  a:hover .x, a:focus-within .x { opacity:1; }
+  .x:hover { background:#ff5c5c; }
+  #plus { width:50px; font:inherit; font-size:20px; color:#8a8a8a; background:none; border:1px dashed #3d3d3d; border-radius:14px; cursor:pointer; }
+  #plus:hover { color:#f2f2f2; border-color:#f2f2f2; }
+  #add { display:flex; gap:8px; margin-top:16px; }
+  #add[hidden] { display:none; }
+  input, #add button { height:34px; padding:0 14px; font:inherit; font-size:13px; color:#f2f2f2; background:#171717; border:1px solid #2e2e2e; border-radius:10px; outline:none; }
+  input:focus { border-color:#6ea8ff; }
+  #add button { cursor:pointer; }
+  #add button:hover { border-color:#f2f2f2; }
+  @media (prefers-reduced-motion: reduce) { * { transition:none !important; } }
+</style></head>
+<body>
+<div id="date"></div>{{LABEL}}
+<div id="tiles">{{TILES}}<button id="plus" title="Site Ekle">+</button></div>
+<form id="add" hidden autocomplete="off">
+  <input id="name" placeholder="Ad" size="14">
+  <input id="address" placeholder="Adres (youtube.com)" size="26">
+  <button>Ekle</button>
+</form>
+<script>
+  const post = (m) => chrome.webview.postMessage(JSON.stringify({ key: '{{KEY}}', ...m }));
+  const form = document.getElementById('add'), label = document.getElementById('name'), address = document.getElementById('address');
+  document.getElementById('tiles').addEventListener('click', e => {
+    if (!e.target.classList.contains('x')) return;
+    e.preventDefault(); // the cross is inside the link
+    post({ cmd: 'tile_del', url: e.target.parentElement.dataset.url });
+  });
+  document.getElementById('plus').onclick = () => { form.hidden = !form.hidden; if (!form.hidden) label.focus(); };
+  form.onsubmit = (e) => { e.preventDefault(); if (address.value.trim()) post({ cmd: 'tile_add', name: label.value, url: address.value }); else address.focus(); };
+  form.onkeydown = (e) => { if (e.key === 'Escape') form.hidden = true; };
+  const n = new Date();
+  document.getElementById('date').textContent = n.toLocaleDateString('tr-TR', { day: 'numeric', month: 'long', year: 'numeric', weekday: 'long' });
+</script>
+</body></html>

@@ -1,0 +1,1040 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<style>
+  /* This page covers the whole window; Rust cuts it down to the title strip, the bottom bar and whatever #drop takes. */
+  [hidden] { display:none !important; }
+  #splash { position:fixed; inset:0; z-index:10; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:14px; background:var(--bg); transition:opacity .35s; }
+  #splash.out { opacity:0; }
+  #splash img { width:128px; height:128px; mix-blend-mode:screen; animation:rise .5s var(--ease); }
+  #splash b { font-size:26px; font-weight:300; letter-spacing:4px; padding-left:4px; animation:rise .5s .08s var(--ease) backwards; }
+  @keyframes rise { from { opacity:0; transform:translateY(14px); } }
+  #name img { width:16px; height:16px; vertical-align:-3px; margin-right:6px; mix-blend-mode:screen; }
+  :root { color-scheme:dark; --bg:#0b0b0b; --bar:#171717; --raise:#262626; --line:#2e2e2e; --text:#f2f2f2; --dim:#8a8a8a; --green:#5fd97a; --yellow:#ffd166; --red:#ff5c5c; --blue:#6ea8ff; --purple:#b79cff; --ease:cubic-bezier(.2,.8,.2,1); }
+  * { box-sizing:border-box; margin:0; padding:0; user-select:none; }
+  html, body { height:100%; background:var(--bg); color:var(--text); font:13px "Segoe UI", sans-serif; overflow:hidden; }
+  button, input, select { font:inherit; color:inherit; }
+  button { border:none; background:none; cursor:pointer; }
+  input { user-select:text; outline:none; }
+
+  #bar { position:fixed; left:8px; right:8px; bottom:8px; height:92px; padding:6px 8px; background:var(--bar); border-radius:16px;
+         display:flex; flex-direction:column; gap:4px; transition:border-radius .2s; }
+  body.drawer-open #bar { border-radius:0 0 16px 16px; }
+  .row { display:flex; align-items:center; gap:4px; min-width:0; }
+  #tabs { display:flex; gap:4px; min-width:0; }
+  .tab { flex:0 1 210px; width:210px; max-width:210px; min-width:44px; height:40px; display:flex; align-items:center; gap:8px; padding:0 6px 4px 12px;
+         position:relative; overflow:hidden; border-radius:10px; color:var(--dim); cursor:pointer; container-type:inline-size;
+         transition:max-width .22s var(--ease), min-width .22s var(--ease), padding .22s var(--ease), opacity .22s, background .15s, color .15s; }
+  .tab:hover { background:#202020; }
+  .tab.active { background:var(--raise); color:var(--text); }
+  .tab.priv { outline:1px dashed #555; outline-offset:-1px; }
+  .tab.gone { max-width:0; min-width:0; padding-left:0; padding-right:0; opacity:0; }
+  .tab .t { flex:1; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .tab .mb { font-size:11px; color:var(--dim); white-space:nowrap; font-variant-numeric:tabular-nums; }
+  .x { flex:0 0 18px; height:18px; line-height:16px; border-radius:6px; color:var(--dim); transition:background .15s, color .15s, opacity .15s; }
+  .x:hover { background:#3a3a3a; color:var(--text); }
+  .tab .w { position:absolute; left:12px; bottom:4px; height:3px; width:0; border-radius:2px; transition:width .7s var(--ease), background-color .7s; }
+  @container (max-width:130px) { .tab .mb { display:none; } }
+  @container (max-width:80px) { .tab:not(.active) .x { display:none; } }
+  /* Groups sit next to the tabs; a tab dragged onto one goes in. */
+  #groups { display:flex; gap:4px; }
+  .chip { flex:0 0 auto; max-width:150px; height:40px; display:flex; align-items:center; gap:7px; padding:0 12px; border-radius:10px; font-size:13px;
+          background:color-mix(in srgb, var(--tint) 14%, transparent); transition:background .15s, box-shadow .15s, transform .15s var(--ease); animation:pop .22s var(--ease); }
+  @keyframes pop { from { opacity:0; transform:scale(.7); } }
+  .chip:hover { background:color-mix(in srgb, var(--tint) 24%, transparent); }
+  .chip.on { box-shadow:inset 0 0 0 1px var(--tint); }
+  .chip.over { background:color-mix(in srgb, var(--tint) 40%, transparent); transform:scale(1.08); }
+  .chip b { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:600; }
+  .chip small { color:var(--dim); font-variant-numeric:tabular-nums; }
+  .folder { flex:0 0 16px; width:16px; height:16px; fill:color-mix(in srgb, var(--tint, transparent) 30%, transparent); stroke:var(--tint, currentColor); stroke-width:1.3; stroke-linejoin:round; }
+  #folder { margin-left:auto; }
+  #folder .folder { display:block; margin:auto; }
+  .glist { max-height:calc(100vh - 230px); overflow-y:auto; }
+  .glist .item .sub { flex:0 0 auto; }
+  .glist .item.active { background:var(--raise); }
+  .ghead { display:flex; align-items:center; gap:8px; padding:4px 4px 8px 8px; }
+  .ghead b { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .swatches { display:flex; gap:8px; padding:4px 8px 10px; }
+  .swatches button { flex:1; height:20px; border-radius:6px; background:var(--tint); transition:transform .15s var(--ease); }
+  .swatches button.on { box-shadow:0 0 0 2px var(--bar), 0 0 0 4px var(--tint); transform:scale(1.05); }
+  .tab.before, .item.before { box-shadow:inset 3px 0 0 var(--purple); }
+  .item.before { box-shadow:inset 0 3px 0 var(--purple); }
+  .tab.after { box-shadow:inset -3px 0 0 var(--purple); }
+  .item.after { box-shadow:inset 0 -3px 0 var(--purple); }
+  .dragged { opacity:.35; }
+  .ghost { position:fixed; z-index:9; pointer-events:none; max-width:200px; height:34px; display:flex; align-items:center; gap:8px; padding:0 12px; border-radius:10px;
+           background:var(--raise); border:1px solid var(--purple); font-size:13px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  img { -webkit-user-drag:none; }
+  #incog { height:28px; }
+  #incog svg { width:17px; height:17px; display:block; margin:auto; }
+  #incog.on, #incog.on:hover { background:color-mix(in srgb, var(--purple) 28%, transparent); color:var(--purple); }
+  body.private #bar { background:#1c1826; }
+  body.private #name { color:var(--purple); }
+  .ib { flex:0 0 auto; min-width:34px; height:34px; padding:0 8px; border-radius:10px; font-size:16px; color:var(--dim);
+        transition:background .15s, color .15s, transform .15s var(--ease); }
+  .ib:hover { background:var(--raise); color:var(--text); }
+  .ib:active { transform:scale(.88); }
+  .ib.small { font-size:13px; }
+  #star.on { color:var(--text); }
+  #url { flex:1; min-width:0; height:34px; padding:0 16px; background:var(--bg); border:1px solid var(--line); border-radius:17px; font-size:14px;
+         transition:border-color .15s; }
+  #url:focus { border-color:#777; }
+  #total { padding:0 8px; font-size:12px; color:var(--dim); white-space:nowrap; }
+  #total b { color:var(--text); font-weight:600; font-variant-numeric:tabular-nums; }
+  #up span { display:block; transition:transform .25s var(--ease); }
+  body.drawer-open #up span { transform:rotate(180deg); }
+  #strip { position:fixed; left:0; right:0; top:0; height:36px; display:flex; align-items:center; background:var(--bg); }
+  #name { padding-left:14px; font-size:12px; color:var(--dim); }
+  #tray { display:flex; align-items:center; gap:4px; margin-left:auto; height:100%; }
+  #tray #vol { height:28px; }
+  .win { width:44px; height:36px; display:flex; align-items:center; justify-content:center; color:var(--dim); transition:background .12s, color .12s; }
+  .win:hover { background:var(--raise); color:var(--text); }
+  #close:hover { background:#c42b1c; color:#fff; }
+  .win svg { width:10px; height:10px; fill:none; stroke:currentColor; stroke-width:1; }
+  #grip { position:fixed; left:0; right:0; top:0; height:4px; cursor:ns-resize; }
+  #vol { display:flex; align-items:center; gap:6px; }
+  #vol svg { width:16px; height:16px; fill:none; stroke:currentColor; stroke-width:1.3; stroke-linejoin:round; stroke-linecap:round; }
+  #vol.muted .wave { display:none; }
+  #vol:not(.muted) .off { display:none; }
+  #vol span { min-width:36px; font-size:12px; text-align:right; font-variant-numeric:tabular-nums; }
+  #clock { padding:0 10px; text-align:right; font-size:12px; line-height:14px; font-variant-numeric:tabular-nums; white-space:nowrap; }
+  #clock b { display:block; font-weight:600; }
+  #clock span { font-size:10px; color:var(--dim); }
+  .level { display:flex; align-items:center; gap:10px; padding:4px 8px 8px; }
+  .level input[type=range] { flex:1; accent-color:var(--text); }
+  .level input[type=number] { width:58px; height:30px; text-align:center; background:var(--bg); border:1px solid var(--line); border-radius:9px; outline:none; }
+  .level input[type=number]::-webkit-inner-spin-button { display:none; }
+
+  #drop { display:none; position:fixed; bottom:100px; overflow:hidden; background:var(--bar); border-radius:14px; transition:height .22s var(--ease); }
+  #drop.drawer { left:8px; right:8px; border-radius:14px 14px 0 0; border-bottom:1px solid var(--line); }
+  #drop.under { top:36px; bottom:auto; }
+  .drawer #inner { display:flex; flex-direction:column; }
+  .pop #inner { padding:6px; }
+  .dl { padding:8px; margin-bottom:6px; border:1px solid var(--line); border-radius:12px; }
+  .dltop, .dlsites { display:flex; align-items:center; gap:6px; }
+  .dlname { flex:1; min-width:0; }
+  .dlname b, .dlname span { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .dlname b { font-weight:600; }
+  .dlname span { font-size:12px; color:var(--dim); }
+  .dlsites { flex-wrap:wrap; margin-top:8px; }
+  .dlsites[hidden] { display:none; }
+  .dl .act { font-size:12px; white-space:nowrap; }
+  #ext { height:28px; }
+  #ext svg { width:15px; height:15px; fill:none; stroke:currentColor; stroke-width:1.2; }
+  #drop.side { top:36px; bottom:100px; right:0; background:#000; border-left:1px solid var(--line); border-radius:0; transition:width .22s var(--ease); }
+  .side #inner { width:360px; height:100%; overflow-y:auto; box-sizing:border-box; padding:16px 14px; }
+  .xtitle { font-size:17px; font-weight:600; padding:0 4px 12px; }
+  .xsearch { width:100%; box-sizing:border-box; height:36px; padding:0 14px; background:#111; border:1px solid var(--line); border-radius:18px; }
+  .xsearch:focus { border-color:var(--blue); }
+  .xhead { padding:18px 4px 8px; font-size:13px; font-weight:600; color:var(--tint); }
+  .xrow { display:flex; align-items:center; gap:10px; padding:10px; margin-bottom:6px; border:1px solid #1f1f1f; border-radius:12px; animation:rise .25s var(--ease) backwards; }
+  .xrow img { flex:0 0 32px; width:32px; height:32px; border-radius:7px; }
+  .xrow .xtext { flex:1; min-width:0; }
+  .xrow b { display:block; font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .xrow .xabout { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; font-size:12px; color:var(--dim); }
+  .xrow .act { font-size:12px; white-space:nowrap; }
+  .xrow .act:disabled { opacity:.5; cursor:default; }
+  .xrow.opt { flex-wrap:wrap; height:auto; padding:10px; } /* .opt is one line high; this card is two */
+  .xrow .xacts { display:flex; gap:6px; width:100%; }
+  .xrow .xacts .act { flex:1; height:26px; }
+  .xrate { display:block; font-size:11px; color:var(--yellow); }
+  .xmsg { padding:4px 4px 0; font-size:12px; color:var(--dim); }
+  .xmsg.bad { color:var(--red); }
+  .nav { display:flex; gap:28px; padding:14px 22px 0; position:relative; border-bottom:1px solid var(--line); }
+  .nav button { padding-bottom:10px; font-size:17px; font-weight:600; color:var(--dim); transition:color .15s; }
+  .nav button:hover, .nav button.on { color:var(--text); }
+  #mark { position:absolute; bottom:-1px; height:3px; border-radius:2px; background:var(--text); transition:left .25s var(--ease), width .25s var(--ease); }
+  .body { flex:1; min-height:0; overflow-y:auto; padding:14px 22px; }
+  ::-webkit-scrollbar { width:6px; }
+  ::-webkit-scrollbar-thumb { background:#3a3a3a; border-radius:3px; }
+  .view { animation:view .25s var(--ease); }
+  @keyframes view { from { opacity:0; transform:translateY(10px); } to { opacity:1; transform:none; } }
+  .groups { display:grid; grid-template-columns:repeat(auto-fill, minmax(210px, 1fr)); gap:18px; align-items:start; }
+  .label { padding:0 8px 4px; font-size:12px; color:var(--dim); }
+  .item { display:flex; align-items:center; gap:10px; height:32px; padding:0 8px; border-radius:8px; cursor:pointer; white-space:nowrap; transition:background .12s; }
+  .item:hover { background:var(--raise); }
+  .item .main { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; }
+  .item .sub { flex:0 1 45%; overflow:hidden; text-overflow:ellipsis; font-size:12px; color:var(--dim); }
+  .item .x { opacity:0; }
+  .item:hover .x { opacity:1; }
+  .fhead { display:flex; align-items:center; gap:6px; }
+  .fhead .x { opacity:0; }
+  .fhead:hover .x { opacity:1; }
+  .edit { padding:8px; margin:4px 0; border:1px solid var(--line); border-radius:12px; }
+  .edit .fld { width:100%; box-sizing:border-box; margin-bottom:6px; }
+  .edit .acts { display:flex; gap:6px; }
+  .ico { display:inline-flex; flex:0 0 16px; width:16px; height:16px; }
+  .ico svg { width:16px; height:16px; fill:none; stroke:var(--dim); stroke-width:1.2; }
+  .note { padding:2px 8px 8px; line-height:18px; color:var(--dim); }
+  .cards { columns:320px; column-gap:12px; }
+  .card { break-inside:avoid; margin-bottom:12px; padding:6px 6px 8px; background:#1f1f1f; border-radius:14px; border-top:2px solid var(--tint); }
+  .head { padding:4px 8px 2px; font-size:13px; font-weight:600; color:var(--tint); }
+  .opt { display:flex; align-items:center; justify-content:space-between; gap:12px; height:38px; padding:0 8px; }
+  .opt select, .fld { height:30px; padding:0 10px; background:var(--bg); border:1px solid var(--line); border-radius:9px; outline:none; }
+  .opt input[type=checkbox] { appearance:none; position:relative; flex:0 0 34px; width:34px; height:20px; border-radius:10px; background:#3d3d3d; cursor:pointer; transition:background .18s; }
+  .opt input[type=checkbox]::after { content:''; position:absolute; left:3px; top:3px; width:14px; height:14px; border-radius:50%; background:#fff; transition:transform .18s var(--ease); }
+  .opt input[type=checkbox]:checked { background:var(--tint); }
+  .opt input[type=checkbox]:checked::after { transform:translateX(14px); }
+  .opt input[type=color] { width:44px; height:26px; background:none; border:1px solid var(--line); border-radius:8px; cursor:pointer; }
+  .fld { display:block; width:100%; }
+  .field { padding:0 4px 6px; }
+  .tools { display:flex; align-items:center; gap:8px; margin-bottom:10px; }
+  .tools .note { flex:1; padding:0 8px; }
+  .act { flex:0 0 auto; height:30px; padding:0 14px; border:1px solid var(--line); border-radius:9px; transition:background .15s, transform .15s var(--ease); }
+  .act:hover { background:var(--raise); }
+  .act:active { transform:scale(.95); }
+  .act.main { border-color:var(--text); }
+  .acts { display:flex; gap:6px; padding:4px; }
+  .acts .act { flex:1; }
+  .sg { height:34px; line-height:34px; padding:0 12px; border-radius:9px; cursor:pointer; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; transition:background .12s; }
+  .sg:hover, .sg.on { background:var(--raise); }
+  .chips { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:10px; }
+  .site { height:40px; margin-bottom:6px; background:#1f1f1f; border-radius:10px; }
+  .site .main { flex:0 1 auto; font-weight:600; }
+  .item.site .sub { flex:1; }
+  .site .act { opacity:0; }
+  .site:hover .act, .site.asking .act { opacity:1; }
+  .tag { display:inline-block; margin-right:6px; padding:1px 8px; border-radius:8px; font-size:11px; line-height:16px; color:var(--tint);
+         background:color-mix(in srgb, var(--tint) 14%, transparent); }
+  .dot { flex:0 0 8px; height:8px; border-radius:50%; background:var(--tint); }
+  .act.danger { color:var(--red); border-color:color-mix(in srgb, var(--red) 55%, transparent); }
+  .act.danger:hover { background:color-mix(in srgb, var(--red) 16%, transparent); }
+  .chips .act { color:var(--tint); }
+  .chips .act.main { border-color:var(--tint); background:color-mix(in srgb, var(--tint) 16%, transparent); }
+  .item .act { flex:0 0 auto; height:24px; padding:0 10px; font-size:12px; }
+  .detail { margin:0 0 10px 14px; padding-left:8px; border-left:1px solid var(--line); }
+  .bulk { display:flex; flex-wrap:wrap; align-items:center; gap:14px; margin-bottom:10px; padding:0 8px; }
+  .bulk label { display:flex; align-items:center; gap:6px; }
+  .bulk input { width:15px; height:15px; accent-color:var(--text); }
+  .still * { animation:none !important; transition:none !important; }
+  @media (prefers-reduced-motion: reduce) { * { animation:none !important; transition:none !important; } }
+</style>
+</head>
+<body>
+<div id="splash"><img id="logo" alt="" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAIAAAACACAYAAADDPmHLAAAAAXNSR0IArs4c6QAAAARnQU1BAACxjwv8YQUAAAAJcEhZcwAADsMAAA7DAcdvqGQAAAXSSURBVHhe7d1fKN5tHMdxluZfawfyp3agkT+hVs6wAyuFiAkn5IBEajUpybKSlRaRnHBgWlPaTA7WDhzJiRNH/qUkyqYkZhtNIrvWda37yv378Dxb9jztvj7fq14n7+t3c9f1fZ5tv9vtDgoKClKCGgTBBYLgAkFwgSC4QBBcIAguEAQXCIILBMEFAo2GhgYVFhYGnQwEGgMDAyoyMhI6GQg0nj9/riIiIqCTgUBDBsCAQEMGwIBAQwbAgECju7tbhYeHQycDgUJwcLDq7e2VfwVcEihER0erDx8+qJSUFNgjA4FCXFyc+vLli0pPT4c9MhAoxMbGqk+fPqm0tDTYIwOBggyABYGCDIAFgYIMgAWBggyABYGCDIAFgYIMgAWBQlRUlNrf35cBuCRQ0Ad/dHSkUlNTYY8MBAoVFRVKr/j4eNgjA4FCaWmpGYCcnBzYIwOBQnFxsRmAxsZG2CMDgYJvAOrq6mCPDAQKMgAWBAoyABYECjIAFgQKMgAWBAoyABYECjIAFgQKMgAWBAoyABYECvn5+TIAP0Gg0N7ebgagtrYW9shAoDA0NCQD8BMECoODg2YAqqurYY8MBAq+Aejp6YE9MhAo+AZgamoK9shAoOAbgNevX8MeGQgUZAAsCBRkACwIFGQALAgUZAAsCBRkACwIFGQALAgUZAAsCBRkACwIFGQALAgUZAAsCBRkACwIFGQALAgUZAAsCBRkACwIFGQALAgUZAAsCBRkACwIFGQALAgUfAMwPj4Oe2QgUOjr6zMDsLq6qm7evAn7RCBQmJycNAOws7PD/umhECisra2ZAdje3pYBYLSysiID8BMECjIAFgQKMgAWBAoyABYECjIAFgQKvgHQHx4ZEhIC+0QgOO/u3bvq5OTEDID+zIDk5GS4hggE5+kPibi4cnNz4RoiEJx37949vwHIysqCa4hAcF5DQ4PfADx+/BiuIQLBeU1NTX4D8PTpU7iGCATnvXjxwm8AXr58CdcQgeC0GzduqPn5eb8B2NzcVKGhoXAtCQhOu3Pnjvr27ZvfAHz//l1lZGTAtSQgOK2kpMTv8H2L+MOjIDhtZGTEe/ZmjY2NwbUkIDgrIiJC7e7ues/erI8fP6rw8HB4DAEIziovL/eeu9+qqamBxxCA4Kzp6Wnvmfut2dlZeAwBCE7Ky8tTZ2dn3jOHpT9HwPtYx0Fwjn65d3Fx0XvWl66NjQ1zr8D7NRwGwTnPnj3znvM/LrLfIA7BKVVVVd7z/aX18OFD+FqOguCM+vp69fXrV+/Z/tLSf1/QN428X9NBEJzg+0yg6yw9BB0dHfC1HQMhoN2/f1/NzMx4z/Ja6/379yo9PR2+lyMgBBx9h6+goEBNTEyo8/Nz7/n9kXV6eqrevXtn/li4ffs2PIcABuGvFhUVpTIzM80HP7a0tKg3b96ora0t73n9p0u/oVR/1ExbW5sqKyszzyc2Nhaea4CA8FdLTExUra2t5sWb5eVl79n8r0v/aLl+l7F+PgH8cjKEgBITE6NKS0vVq1ev1MHBgfeM/ug6PDw0B15YWKiio6PhuQQoCAErLi5ONTc3q6WlJe/ZXWutr6+bf1XEx8fD93QAhICnb/3qH/z8/Pmz9yx/ax0fH5s/5/VfMr3fwyEQnJGUlPSvrwBetebm5sz7B7xf00EQnKL/b/C7rwXoXyDl+H/1F0Fw0pMnT7znfOnq7++HxzoOgrNGR0e95+23SN8fAMFZ+vcAXHXvQP+8wK1bt+AxBCA4LTs723v2ZhUVFcG1JCA4T7+4c3Hp+wbBwcFwHQkIztP37y+urq4uuIYIBOfpV/N8t431zZ6EhAS4hggECm/fvjUDsLCwAHtkIFB49OiRGYDOzk7YIwOBgr7Nq394pLKyEvbIQKCgX87d29tj/w1hGgQK+qbQ8PAw6xtCL4JAQ78BhOhFn6tAoPHgwQMZgEuC4AJBcIEguEAQXCAILhAEFwiCCwTBBYLgAkEQ+QHuiNwJ2GFp1gAAAABJRU5ErkJggg=="><b>Wisp</b></div>
+<div id="strip">
+  <span id="name"><img id="mark16" alt="">Wisp<span id="mode"></span></span>
+    <div id="tray">
+      <button class="ib" id="ext" title="Eklentiler">
+        <svg viewBox="0 0 16 16"><path d="M6.500 3a1.500 1.500 0 0 1 3 0h3v3.500a1.500 1.500 0 0 1 0 3V13H9a1.500 1.500 0 0 0-3 0H3.500V9.500a1.500 1.500 0 0 0 0-3V3z"/></svg>
+      </button>
+      <button class="ib" id="incog" title="Gizli Mod">{{INCOGNITO}}</button>
+      <button class="ib" id="vol">
+        <svg viewBox="0 0 16 16"><path d="M2 6h2.5L8 3v10l-3.500-3H2z"/><path class="wave" d="M10.500 5.500a3.500 3.500 0 0 1 0 5M12.500 3.500a6.300 6.300 0 0 1 0 9"/><path class="off" d="M10.500 6l4 4M14.500 6l-4 4"/></svg>
+        <span id="volpct">%100</span>
+      </button>
+      <div id="clock"><b id="time"></b><span id="date"></span></div>
+      <button class="win" id="min"><svg viewBox="0 0 10 10"><path d="M0 5h10"/></svg></button>
+      <button class="win" id="max"><svg viewBox="0 0 10 10"><path d="M.5.5h9v9h-9z"/></svg></button>
+      <button class="win" id="close"><svg viewBox="0 0 10 10"><path d="M.5.5l9 9M9.5.5l-9 9"/></svg></button>
+    </div>
+</div>
+<div id="grip"></div>
+<div id="drop"><div id="inner"></div></div>
+<div id="bar">
+  <div class="row">
+    <div id="tabs"></div>
+    <div id="groups"></div>
+    <button class="ib" id="plus">+</button>
+    <button class="ib" id="folder" title="Sekme Grubu Oluştur"></button>
+  </div>
+  <div class="row">
+    <button class="ib" id="back">&#8592;</button>
+    <button class="ib" id="fwd">&#8594;</button>
+    <button class="ib" id="reload">&#8635;</button>
+    <input id="url" spellcheck="false" placeholder="Ara veya adres yaz">
+    <button class="ib" id="star">&#9734;</button>
+    <span id="total"></span>
+    <button class="ib" id="up"><span>&#9652;</span></button>
+  </div>
+</div>
+<script>
+  const BAR = 100, TOP = 36; // bar with its margin and title strip, same as BAR_H and TOP_H in main.rs
+  const send = (o) => window.ipc.postMessage(JSON.stringify(o));
+  const $ = (id) => document.getElementById(id);
+  const tabsEl = $('tabs'), urlEl = $('url'), starEl = $('star'), dropEl = $('drop'), inner = $('inner');
+  let S = { tabs: [], bookmarks: [], settings: {} };
+  let W = { tabs: {}, total: 0 }; // megabytes, measured by Rust every few seconds
+
+  const el = (tag, cls, text) => { const e = document.createElement(tag); e.className = cls || ''; if (text != null) e.textContent = text; return e; };
+  const press = (cls, text, fn) => { const e = el('button', cls, text); e.onclick = fn; return e; };
+  const GLOBE = '<svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.5"/><path d="M1.5 8h13M8 1.5c4 4 4 9 0 13M8 1.5c-4 4-4 9 0 13"/></svg>';
+  const drawing = (svg) => { const e = el('span', 'ico'); e.innerHTML = svg; return e; };
+  const favicon = (src) => {
+    if (!src) return drawing(GLOBE);
+    const i = el('img', 'ico'); i.src = src; i.onerror = () => i.replaceWith(drawing(GLOBE)); return i;
+  };
+
+  // Tabs are updated in place, so opening, closing and weight changes can animate.
+  const tabEls = new Map();
+  const tone = (mb) => mb < 120 ? 'var(--green)' : mb < 250 ? 'var(--yellow)' : 'var(--red)';
+  function makeTab(id) {
+    const d = el('div', 'tab gone');
+    const x = press('x', '×', (e) => { e.stopPropagation(); send({ cmd: 'close', id }); });
+    d.onclick = () => send({ cmd: 'switch', id });
+    d.dataset.id = id;
+    draggable(d, id);
+    d.append(el('span', 't'), el('span', 'mb'), x, el('i', 'w'));
+    tabsEl.append(d); d.offsetWidth; d.classList.remove('gone');
+    tabEls.set(id, d);
+  }
+  function paintTab(t) {
+    const d = tabEls.get(t.id);
+    if (!d) return;
+    d.classList.toggle('active', t.id === S.active);
+    d.classList.toggle('priv', t.private);
+    d.querySelector('.t').textContent = t.title || (t.private ? 'Gizli Sekme' : 'Yeni Sekme');
+    const mb = t.sleeping ? 0 : W.tabs[t.id] || 0;
+    d.querySelector('.mb').textContent = t.sleeping ? 'uyuyor' : mb ? mb + ' MB' : '';
+    const line = d.querySelector('.w');
+    line.style.width = mb ? 'calc((100% - 24px) * ' + Math.max(0.05, Math.min(1, mb / 400)) + ')' : '0';
+    line.style.backgroundColor = tone(mb);
+    d.querySelector('.mb').style.color = mb ? tone(mb) : '';
+  }
+  function setWeights(w) {
+    W = w;
+    S.tabs.forEach(paintTab);
+    $('total').replaceChildren('Toplam ', el('b', '', w.total + ' MB'));
+    alignFolder();
+    if (kind === 'group' && !drag) paintGroup();
+  }
+
+  let shownBookmarks = '';
+  function setState(s) {
+    // Private mode is another browser: its tabs replace these at once, with nothing sliding across.
+    const switched = s.private !== S.private && S.private !== undefined;
+    S = s;
+    document.body.classList.toggle('still', !s.settings.animations);
+    document.body.classList.toggle('private', s.private);
+    $('incog').classList.toggle('on', s.private);
+    $('mode').textContent = s.private ? ' · Gizli Mod' : '';
+    if (switched) { closeDrop(); urlEl.blur(); tabsEl.replaceChildren(); tabEls.clear(); }
+    const loose = s.tabs.filter(t => !t.group);
+    for (const [id, d] of tabEls) {
+      if (loose.some(t => t.id === id)) continue;
+      tabEls.delete(id); d.classList.add('gone');
+      setTimeout(() => d.remove(), s.settings.animations ? 240 : 0);
+    }
+    loose.forEach(t => { if (!tabEls.has(t.id)) makeTab(t.id); paintTab(t); });
+    // The order on screen follows the program's.
+    loose.forEach((t, i) => {
+      const at = tabsEl.querySelectorAll('.tab:not(.gone)')[i], d = tabEls.get(t.id);
+      if (at !== d) tabsEl.insertBefore(d, at || null);
+    });
+    paintGroups();
+    if (document.activeElement !== urlEl) urlEl.value = s.url || '';
+    starEl.style.display = s.saveable ? '' : 'none';
+    starEl.className = 'ib' + (s.bm ? ' on' : ''); starEl.innerHTML = s.bm ? '&#9733;' : '&#9734;';
+    const pct = $('pct'); if (pct) pct.textContent = '%' + s.settings.zoom;
+    showVolume(s.volume);
+    alignFolder();
+    if (kind === 'group') paintGroup();
+    if (kind === 'drawer' && section === 'bookmarks' && JSON.stringify(s.bookmarks) !== shownBookmarks) select('bookmarks');
+  }
+
+  // One box next to a bar: the drawer, the suggestion list or the save form. It grows out of its bar,
+  // and each size it passes through is told to Rust so the window is cut along with it.
+  let kind = null, shown = false, closing = 0;
+  const report = () => {
+    if (!shown) return;
+    const under = dropEl.classList.contains('under');
+    let y = dropEl.offsetTop, h = dropEl.offsetHeight, w = dropEl.offsetWidth;
+    // The window is cut with rounded corners; the side panel's are pushed out of sight.
+    if (dropEl.classList.contains('side')) { if (w) { w += 16; h += 32; y -= 16; } }
+    // Reaching a little into the strip it hangs from, so its rounded corners leave no holes.
+    else if (h) { h += 16; if (under) y -= 16; }
+    send({ cmd: 'drop', open: true, x: dropEl.offsetLeft, y, w, h });
+  };
+  new ResizeObserver(report).observe(dropEl);
+  function openDrop(name, cls, place, build) {
+    clearTimeout(closing);
+    const fresh = kind !== name;
+    kind = name; shown = true;
+    dropEl.className = cls; dropEl.style.display = 'block';
+    dropEl.style.left = place.left != null ? place.left + 'px' : '';
+    dropEl.style.width = place.width != null ? place.width + 'px' : '';
+    inner.innerHTML = ''; inner.style.height = '';
+    build(inner);
+    if (fresh) { dropEl.style.height = '0px'; dropEl.offsetHeight; }
+    dropEl.style.height = inner.offsetHeight + 'px';
+    document.body.classList.toggle('drawer-open', name === 'drawer');
+    report();
+  }
+  function closeDrop() {
+    if (kind === null) return;
+    kind = null;
+    document.body.classList.remove('drawer-open');
+    dropEl.style[dropEl.classList.contains('side') ? 'width' : 'height'] = '0px';
+    closing = setTimeout(() => { shown = false; dropEl.style.display = 'none'; send({ cmd: 'drop', open: false }); }, S.settings.animations ? 240 : 0);
+  }
+  // Capture phase: a row may rebuild the box, after which its target no longer looks like part of it.
+  document.addEventListener('mousedown', e => { if (!e.target.closest('#drop, button, input, select')) closeDrop(); }, true);
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') closeDrop(); });
+  let lastWidth = innerWidth;
+  addEventListener('resize', () => { if (innerWidth !== lastWidth) closeDrop(); else report(); lastWidth = innerWidth; });
+
+  // Our title strip stands in for the Windows one: drag to move, double click to enlarge, top edge to resize.
+  $('strip').addEventListener('mousedown', e => {
+    if (e.button !== 0 || e.target.closest('button')) return;
+    send({ cmd: e.detail === 2 ? 'win_max' : 'win_drag' });
+  });
+  $('grip').addEventListener('mousedown', e => { if (e.button === 0) send({ cmd: 'win_top' }); });
+  for (const name of ['min', 'max', 'close']) $(name).onclick = () => send({ cmd: 'win_' + name });
+
+  // Extensions: a panel on the right with the Chrome Web Store search and what was added.
+  let installed = [], storeQ = '', store = null, xError = '';
+  const adding = new Set();
+  const icon = (src) => { const i = el('img'); if (src) i.src = src + '=s64'; i.onerror = () => i.style.visibility = 'hidden'; return i; };
+  function openExtensions() {
+    if (kind === 'ext') return closeDrop();
+    clearTimeout(closing);
+    kind = 'ext'; shown = true; xError = '';
+    if (!adding.size) { storeQ = ''; store = null; }
+    dropEl.className = 'side'; dropEl.style.display = 'block'; dropEl.style.left = ''; dropEl.style.height = '';
+    dropEl.style.width = '0px'; dropEl.offsetWidth; dropEl.style.width = '360px';
+    document.body.classList.remove('drawer-open');
+    inner.innerHTML = ''; inner.style.height = '';
+    const q = el('input', 'xsearch'); q.placeholder = 'Chrome Mağazasında ara'; q.spellcheck = false; q.value = storeQ;
+    q.onkeydown = (e) => {
+      if (e.key !== 'Enter') return;
+      storeQ = q.value.trim(); store = null; xError = '';
+      if (storeQ) { store = 'wait'; send({ cmd: 'ext_search', q: storeQ }); }
+      paintExtensions();
+    };
+    inner.append(el('div', 'xtitle', 'Eklentiler'), q, el('div', 'xlist'));
+    paintExtensions();
+    send({ cmd: 'ext_list' });
+    report();
+  }
+  function paintExtensions() {
+    if (kind !== 'ext') return;
+    const list = inner.querySelector('.xlist'); list.replaceChildren();
+    const head = (text, tint) => { const h = el('div', 'xhead', text); h.style.setProperty('--tint', tint); list.append(h); };
+    const note = (text, bad) => list.append(el('div', bad ? 'xmsg bad' : 'xmsg', text));
+    if (xError) note(xError, true);
+    if (store) {
+      head('Mağaza', 'var(--blue)');
+      if (store === 'wait') note('Aranıyor…');
+      else if (!store.length) note('Sonuç yok');
+      else for (const it of store) {
+        const row = el('div', 'xrow'), text = el('div', 'xtext');
+        text.append(el('b', '', it.name), el('span', 'xabout', it.about));
+        if (it.votes) text.append(el('span', 'xrate', '★ ' + it.rating.toLocaleString('tr-TR', { maximumFractionDigits: 1 }) + ' · ' + it.votes.toLocaleString('tr-TR') + ' oy'));
+        const have = installed.some(x => x.store === it.id), busy = adding.has(it.id);
+        const add = press('act main', have ? 'Eklendi' : busy ? 'Ekleniyor…' : "Wisp'e Ekle", () => {
+          adding.add(it.id); xError = ''; paintExtensions();
+          send({ cmd: 'ext_add', id: it.id, name: it.name, icon: it.icon });
+        });
+        add.disabled = have || busy;
+        row.title = it.name;
+        row.append(icon(it.icon), text, add);
+        list.append(row);
+      }
+    }
+    head('Kurulu', 'var(--green)');
+    if (!installed.length) note('Henüz eklenti yok');
+    for (const x of installed) {
+      const row = el('div', 'xrow opt'), text = el('div', 'xtext');
+      row.style.setProperty('--tint', 'var(--green)');
+      text.append(el('b', '', x.name));
+      const on = el('input'); on.type = 'checkbox'; on.checked = x.on;
+      on.onchange = () => send({ cmd: 'ext_toggle', ext: x.ext, on: on.checked });
+      const acts = el('div', 'xacts');
+      if (x.page && x.on) acts.append(press('act', 'Ayarlar', () => { closeDrop(); send({ cmd: 'ext_open', ext: x.ext }); }));
+      acts.append(press('act danger', 'Kaldır', () => send({ cmd: 'ext_remove', ext: x.ext })));
+      row.append(icon(x.icon), text, on, acts);
+      list.append(row);
+    }
+  }
+  function showStore(d) {
+    if (d.q !== storeQ) return;
+    store = d.items || null;
+    if (!d.items) xError = 'Mağazaya ulaşılamadı';
+    paintExtensions();
+  }
+  function showInstalled(list) { installed = list; for (const x of list) adding.delete(x.store); paintExtensions(); }
+  function extDone(id) { adding.delete(id); paintExtensions(); }
+  function extFailed(id, why) { adding.delete(id); xError = 'Eklenemedi: ' + why; paintExtensions(); }
+  function extChanged() { send({ cmd: 'ext_list' }); }
+  $('ext').onclick = openExtensions;
+
+  const go = (url) => { closeDrop(); send({ cmd: 'go', text: url }); };
+  const item = (title, sub, fn) => {
+    const d = el('div', 'item'); d.onclick = fn;
+    d.append(el('span', 'main', title)); if (sub) d.append(el('span', 'sub', sub)); return d;
+  };
+
+  // The tray: this tab's volume and the clock.
+  function showVolume(v) {
+    $('volpct').textContent = '%' + v;
+    $('vol').classList.toggle('muted', v === 0);
+  }
+  $('vol').onclick = () => {
+    if (kind === 'volume') return closeDrop();
+    const at = $('vol').getBoundingClientRect();
+    openDrop('volume', 'pop under', { left: Math.min(innerWidth - 268, at.left), width: 260 }, d => {
+      const slider = el('input'); slider.type = 'range';
+      const number = el('input'); number.type = 'number';
+      [slider, number].forEach(i => { i.min = 0; i.max = 100; i.step = 1; i.value = S.volume; });
+      const set = (v) => { S.volume = v; showVolume(v); send({ cmd: 'volume', value: v }); };
+      slider.oninput = () => { number.value = slider.value; set(Number(slider.value)); };
+      number.oninput = () => {
+        if (number.value === '') return;
+        const v = Math.max(0, Math.min(100, Math.round(Number(number.value))));
+        number.value = slider.value = v; set(v);
+      };
+      number.onfocus = () => number.select();
+      number.onkeydown = (e) => { if (e.key === 'Enter') closeDrop(); };
+      const line = el('div', 'level'); line.append(slider, number);
+      d.append(el('div', 'label', 'Sekme Sesi'), line);
+    });
+  };
+  function tick() {
+    const n = new Date();
+    $('time').textContent = n.toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' });
+    $('date').textContent = n.toLocaleDateString('tr-TR', { day: '2-digit', month: '2-digit', year: 'numeric' });
+    setTimeout(tick, 60000 - (n.getSeconds() * 1000 + n.getMilliseconds()));
+  }
+  tick();
+
+  const SECTIONS = [['bookmarks', 'Kayıtlar', 'yellow'], ['history', 'İzler', 'red'], ['downloads', 'İndirilenler', 'blue'], ['settings', 'Ayarlar', 'purple']];
+  let section = 'bookmarks';
+  function openDrawer(name) {
+    openDrop('drawer', 'drawer', {}, box => {
+      box.style.height = Math.max(0, Math.min(440, innerHeight - BAR - TOP - 16)) + 'px';
+      const nav = el('div', 'nav');
+      SECTIONS.forEach(([key, text, color]) => { const b = press('', text, () => select(key)); b.dataset.key = key; b.dataset.color = color; nav.append(b); });
+      const mark = el('i'); mark.id = 'mark'; nav.append(mark);
+      box.append(nav, el('div', 'body'));
+    });
+    select(name);
+  }
+  function select(name) {
+    section = name;
+    inner.querySelectorAll('.nav button').forEach(b => {
+      b.classList.toggle('on', b.dataset.key === name);
+      if (b.dataset.key === name) { $('mark').style.left = b.offsetLeft + 'px'; $('mark').style.width = b.offsetWidth + 'px'; $('mark').style.background = 'var(--' + b.dataset.color + ')'; }
+    });
+    const view = el('div', 'view');
+    inner.querySelector('.body').replaceChildren(view);
+    VIEWS[name](view);
+  }
+
+  const VIEWS = {
+    bookmarks(view) {
+      shownBookmarks = JSON.stringify(S.bookmarks);
+      if (!S.bookmarks.length) return view.append(el('div', 'note', 'Kayıt yok. Bir sayfayı ☆ ile kaydet.'));
+      const groups = el('div', 'groups');
+      [...new Set(['', ...S.bookmarks.map(b => b.folder)])].forEach(folder => {
+        const list = S.bookmarks.filter(b => b.folder === folder);
+        if (!list.length) return;
+        const group = el('div');
+        const head = el('div', 'label fhead');
+        head.append(el('span', '', folder || 'Genel'));
+        if (folder) head.append(press('x', '✎', () => renameFolder(head, folder)));
+        group.append(head);
+        list.forEach(b => {
+          const r = item(b.name, '', () => go(b.url));
+          r.prepend(favicon(b.icon));
+          r.append(press('x', '✎', (e) => { e.stopPropagation(); editMark(r, b); }));
+          r.append(press('x', '×', (e) => { e.stopPropagation(); send({ cmd: 'bm_del', url: b.url }); }));
+          group.append(r);
+        });
+        groups.append(group);
+      });
+      view.append(groups);
+    },
+    history(view) {
+      T = {}; openSite = asked = query = filter = '';
+      const tools = el('div', 'tools');
+      const search = el('input', 'fld'); search.placeholder = 'İzlerde ara'; search.spellcheck = false;
+      search.oninput = () => { query = search.value.trim().toLowerCase(); draw(); };
+      const bulk = el('div', 'bulk'); bulk.hidden = true;
+      tools.append(search, press('act danger', 'Toplu Sil', () => { bulk.hidden = !bulk.hidden; }));
+      const boxes = BULK.map(([key, text, on]) => {
+        const c = el('input'); c.type = 'checkbox'; c.checked = on; c.value = key;
+        const l = el('label'); l.append(c, el('span', '', text)); bulk.append(l); return c;
+      });
+      bulk.append(press('act danger', 'Seçilenleri Sil', () => {
+        const what = boxes.filter(c => c.checked).map(c => c.value);
+        if (what.includes('permissions')) send({ cmd: 'forget', perms: (T.perms || []).map(([kind, origin]) => [kind, origin]) });
+        send({ cmd: 'clear_data', what });
+        bulk.hidden = true;
+      }), press('act', 'Vazgeç', () => { bulk.hidden = true; }));
+      const chips = el('div', 'chips');
+      FILTERS.forEach(([key, text, color]) => {
+        const b = press(key === '' ? 'act main' : 'act', text, () => {
+          filter = key; [...chips.children].forEach(x => x.classList.toggle('main', x === b)); draw();
+        });
+        b.style.setProperty('--tint', 'var(--' + color + ')'); chips.append(b);
+      });
+      const list = el('div'); list.dataset.list = 'traces';
+      view.append(tools, bulk, chips, list);
+      send({ cmd: 'traces' });
+    },
+    downloads(view) {
+      const list = el('div'); list.dataset.list = 'downloads';
+      view.append(list);
+      send({ cmd: 'downloads' });
+    },
+    settings(view) {
+      const box = el('div', 'cards'); view.append(box);
+      let card;
+      const group = (title, color) => {
+        card = el('div', 'card'); card.style.setProperty('--tint', 'var(--' + color + ')');
+        card.append(el('div', 'head', title)); box.append(card);
+      };
+      const set = (key, value) => send({ cmd: 'settings', values: { [key]: value } });
+      const opt = (label, control) => { const o = el('label', 'opt'); o.append(el('span', '', label), control); card.append(o); };
+      const pick = (label, key, choices, num) => {
+        const s = el('select');
+        choices.forEach(([v, t]) => { const o = el('option', '', t); o.value = v; s.append(o); });
+        s.value = S.settings[key]; s.onchange = () => set(key, num ? Number(s.value) : s.value); opt(label, s);
+      };
+      const toggle = (label, key) => {
+        const c = el('input'); c.type = 'checkbox'; c.checked = S.settings[key]; c.onchange = () => set(key, c.checked); opt(label, c);
+      };
+      // Buttons sit in a plain row: a <label> would pass clicks on its text to the first of them.
+      const row = (label, ...controls) => { const o = el('div', 'opt'), c = el('div', 'row'); c.append(...controls); o.append(el('span', '', label), c); card.append(o); };
+      group('Gezinme', 'blue');
+      pick('Arama Motoru', 'engine', [['duckduckgo', 'DuckDuckGo'], ['google', 'Google'], ['bing', 'Bing']]);
+      pick('Sekme Uyutma', 'sleep_minutes', [[0, 'Kapalı'], [1, '1 Dakika'], [5, '5 Dakika'], [15, '15 Dakika'], [30, '30 Dakika']], true);
+      const pct = press('act', '%' + S.settings.zoom, () => send({ cmd: 'zoom', step: 0 })); pct.id = 'pct';
+      row('Yakınlaştırma', press('act', '−', () => send({ cmd: 'zoom', step: -10 })), pct, press('act', '+', () => send({ cmd: 'zoom', step: 10 })));
+      group('Gizlilik', 'green');
+      toggle('Kapatınca Çerezleri Sil', 'clear_cookies');
+      toggle('İndirmeden Önce Sor', 'ask_download');
+      toggle('Açılır Pencereleri Engelle', 'block_popups');
+      toggle('Kamera, Mikrofon ve Konumu Engelle', 'block_permissions');
+      toggle('Güvensiz Site Uyarısı', 'safe_browsing');
+      toggle('Reklamları Engelle', 'block_ads');
+      group('Görünüm', 'purple');
+      toggle('Animasyonlar', 'animations');
+      toggle('Açılış Sesi', 'startup_sound');
+      const color = el('input'); color.type = 'color'; color.value = S.settings.bg_color;
+      color.onchange = () => set('bg_color', color.value);
+      opt('Yeni Sekme Arka Plan Rengi', color);
+      const file = el('input'); file.type = 'file'; file.accept = 'image/*'; file.hidden = true;
+      file.onchange = async () => {
+        if (!file.files[0]) return;
+        // Shrunk here: the picture travels inside the new tab page's address, which has a size limit.
+        const img = await createImageBitmap(file.files[0]);
+        const k = Math.min(1, 1920 / img.width, 1080 / img.height);
+        const c = el('canvas'); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+        c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+        let q = 0.85, data = c.toDataURL('image/jpeg', q);
+        while (data.length > 1200000 && q > 0.2) data = c.toDataURL('image/jpeg', q -= 0.1);
+        send({ cmd: 'background', data });
+        file.value = '';
+      };
+      row('Yeni Sekme Arka Plan Resmi', press('act', 'Resim Seç', () => file.click()), press('act', 'Kaldır', () => send({ cmd: 'background', data: '' })), file);
+      group('Verileri Aktar', 'yellow');
+      const marks = el('input'); marks.type = 'file'; marks.accept = '.html,.htm'; marks.hidden = true;
+      marks.onchange = async () => {
+        if (!marks.files[0]) return;
+        send({ cmd: 'import_file', items: bookmarkFile(await marks.files[0].text()) });
+        marks.value = '';
+      };
+      row('Yer İmi ve Geçmiş', el('span', 'importers'));
+      row('Yer İmi Dosyası', press('act', 'Dosya Seç', () => marks.click()), marks);
+      card.append(el('div', 'note imported'));
+      send({ cmd: 'import_list' });
+    },
+  };
+
+  // Buttons for the browsers found on this computer.
+  function showImporters(found) {
+    const at = inner.querySelector('.importers');
+    if (!at) return;
+    at.className = 'importers row';
+    at.replaceChildren(...found.map(name => press('act', name, () => { importDone('Aktarılıyor…'); setTimeout(() => send({ cmd: 'import', from: name }), 30); })));
+    if (!found.length) at.textContent = 'Tarayıcı bulunamadı';
+  }
+  function importDone(said) { const at = inner.querySelector('.imported'); if (at) at.textContent = said; dropEl.style.height = inner.offsetHeight + 'px'; }
+  // A bookmark file as every browser exports it; the folder of a link is the chain of headings around it.
+  function bookmarkFile(text) {
+    const doc = new DOMParser().parseFromString(text, 'text/html');
+    return [...doc.querySelectorAll('a[href]')].map(a => {
+      const path = [];
+      for (let e = a.parentElement; e; e = e.parentElement) {
+        const head = e.tagName === 'DL' && e.parentElement.querySelector(':scope > h3');
+        if (head && !head.hasAttribute('personal_toolbar_folder')) path.unshift(head.textContent.trim());
+      }
+      return { name: a.textContent.trim(), url: a.href, folder: path.join(' / ') };
+    });
+  }
+
+  const VIEWABLE = /\.(pdf|png|jpe?g|gif|webp|bmp|txt|mp4|webm|mp3|ogg|wav)$/i;
+  const SCANNERS = ['VirusTotal', 'Hybrid Analysis', 'MetaDefender', 'Kaspersky'];
+  // One download: its name on the left, what can be done with it on the right, the scan sites underneath.
+  function download(x) {
+    const box = el('div', 'dl'), top = el('div', 'dltop'), name = el('div', 'dlname'), sites = el('div', 'dlsites');
+    name.append(el('b', '', x.title), el('span', '', x.path));
+    const fit = () => { dropEl.style.height = inner.offsetHeight + 'px'; };
+    top.append(name, press('act', 'Klasörde Göster', () => send({ cmd: 'show_file', path: x.path })));
+    if (VIEWABLE.test(x.path)) top.append(press('act', 'Tarayıcıda Aç', () => { closeDrop(); send({ cmd: 'open_file', path: x.path }); }));
+    top.append(press('act', 'Virüs Tara', () => { sites.hidden = !sites.hidden; fit(); }));
+    const scan = (list) => { closeDrop(); send({ cmd: 'scan', path: x.path, sites: list }); };
+    sites.append(...SCANNERS.map(s => press('act', s, () => scan([s]))), press('act main', 'Hepsinde Ara', () => scan(SCANNERS)));
+    sites.hidden = true;
+    box.append(top, sites);
+    return box;
+  }
+
+  // The download list comes from Rust.
+  function showDownloads(items) {
+    const list = kind === 'drawer' && inner.querySelector('[data-list="downloads"]');
+    if (!list) return;
+    list.replaceChildren(...items.map(download));
+    if (!items.length) list.append(el('div', 'note', 'Kayıt yok'));
+  }
+
+  // İzler: what each site left behind. Rust sends visits, cookies and permissions, each on its own.
+  const BULK = [['history', 'Gezilen Sayfalar', true], ['downloads', 'İndirme Listesi', true], ['cookies', 'Çerezler', true],
+    ['data', 'Site Verisi', true], ['cache', 'Önbellek', true], ['permissions', 'Site İzinleri', true], ['passwords', 'Kayıtlı Şifreler', false]];
+  const FILTERS = [['', 'Hepsi', 'text'], ['cookies', 'Çerez Bırakanlar', 'yellow'], ['1', 'Mikrofon İzni', 'red'], ['2', 'Kamera İzni', 'red'], ['3', 'Konum İzni', 'red']];
+  const KINDS = ['', 'Mikrofon', 'Kamera', 'Konum', 'Bildirim', 'Hareket Algılayıcı', 'Pano', 'Çoklu İndirme', 'Dosya Erişimi',
+    'Otomatik Oynatma', 'Yazı Tipleri', 'MIDI', 'Pencere Yönetimi'];
+  let T = {}, openSite = '', asked = '', query = '', filter = '', queued = 0;
+  // shortcut: a guess at the site's main name; the exact rule is the public suffix list.
+  const SHARED = ['github.io', 'blogspot.com', 'pages.dev', 'web.app', 'vercel.app', 'netlify.app'];
+  function siteOf(host) {
+    host = host.replace(/^\./, '').toLowerCase();
+    if (/^[\d.]+$|^\[/.test(host)) return host;
+    const p = host.split('.');
+    const deep = p.length > 2 && (/^(com|co|org|net|gov|edu|k12)$/.test(p.at(-2)) && p.at(-1).length === 2 || SHARED.includes(p.slice(-2).join('.')));
+    return p.slice(deep ? -3 : -2).join('.');
+  }
+  function sites() {
+    const map = new Map();
+    const of = (host) => {
+      const name = siteOf(host);
+      if (!map.has(name)) map.set(name, { name, visits: [], cookies: [], perms: [], origins: new Set() });
+      return map.get(name);
+    };
+    const from = (address) => { try { const u = new URL(address); return /^https?:$/.test(u.protocol) ? u : null; } catch { return null; } };
+    for (const [time, url, title] of T.visits || []) {
+      const u = from(url); if (!u) continue;
+      const s = of(u.hostname); s.visits.push({ time, url, title }); s.origins.add(u.origin);
+    }
+    for (const c of T.cookies || []) {
+      const host = c.domain.replace(/^\./, ''), s = of(host); s.cookies.push(c); s.origins.add('https://' + host);
+    }
+    for (const [kind, origin, state] of T.perms || []) {
+      const u = from(origin); if (!u) continue;
+      const s = of(u.hostname); s.perms.push({ kind, origin, state }); s.origins.add(u.origin);
+    }
+    const last = (s) => s.visits.length ? s.visits[0].time : 0;
+    return [...map.values()].sort((a, b) => last(b) - last(a) || a.name.localeCompare(b.name));
+  }
+  function traces(part, data) { T[part] = data; draw(); }
+  // Several answers arrive at once: one redraw per frame.
+  function draw() { queued = queued || requestAnimationFrame(() => { queued = 0; drawTraces(); }); }
+  const when = (t) => new Date(t * 1000).toLocaleString('tr-TR', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+  const only = (fn) => (e) => { e.stopPropagation(); fn(); };
+  const forget = (what) => { asked = ''; send({ cmd: 'forget', ...what }); };
+  function detail(s) {
+    const d = el('div', 'detail');
+    const line = (color, text, button, fn) => {
+      const r = el('div', 'item'), dot = el('i', 'dot'); dot.style.setProperty('--tint', 'var(--' + color + ')');
+      r.append(dot, el('span', 'main', text), press('act', button, fn)); d.append(r);
+    };
+    s.perms.forEach(p => line(p.state === 1 ? 'red' : 'green', (KINDS[p.kind] || 'İzin') + (p.state === 1 ? ': İzinli' : ': Engelli'), 'Kaldır', () => forget({ perms: [[p.kind, p.origin]] })));
+    if (s.cookies.length) line('yellow', s.cookies.length + ' Çerez', 'Sil', () => forget({ cookies: s.cookies }));
+    line('purple', 'Site Verisi', 'Sil', () => forget({ origins: [...s.origins] }));
+    if (!s.visits.length) return d;
+    line('blue', s.visits.length + ' Sayfa', 'Sil', () => forget({ visits: s.visits.map(v => [v.time, v.url]) }));
+    // shortcut: only the newest 100 are listed; the button above removes them all.
+    s.visits.slice(0, 100).forEach(v => {
+      const r = item(v.title || pretty(v.url), when(v.time), () => go(v.url));
+      r.append(press('x', '×', only(() => forget({ visits: [[v.time, v.url]] }))));
+      d.append(r);
+    });
+    return d;
+  }
+  function drawTraces() {
+    const list = kind === 'drawer' && inner.querySelector('[data-list="traces"]');
+    if (!list || !T.visits || T.cookies === undefined || !T.perms) return;
+    const found = sites().filter(s =>
+      (!filter || (filter === 'cookies' ? s.cookies.length : s.perms.some(p => p.kind === Number(filter) && p.state === 1))) &&
+      (!query || s.name.includes(query) || s.visits.some(v => (v.title + ' ' + v.url).toLowerCase().includes(query))));
+    const rows = [];
+    found.forEach(s => {
+      const tags = [s.visits.length && [s.visits.length + ' Sayfa', 'blue'], s.cookies.length && [s.cookies.length + ' Çerez', 'yellow'],
+        ...[...new Set(s.perms.filter(p => p.state === 1).map(p => KINDS[p.kind] || 'İzin'))].map(name => [name, 'red'])].filter(Boolean);
+      const r = item(s.name, '', () => { openSite = openSite === s.name ? '' : s.name; asked = ''; drawTraces(); });
+      const marks = el('span', 'sub');
+      tags.forEach(([text, color]) => { const t = el('span', 'tag', text); t.style.setProperty('--tint', 'var(--' + color + ')'); marks.append(t); });
+      r.append(marks);
+      r.classList.add('site'); r.dataset.site = s.name;
+      if (asked === s.name) {
+        r.classList.add('asking');
+        r.append(press('act danger', 'Unut', only(() => forget({ visits: s.visits.map(v => [v.time, v.url]), cookies: s.cookies,
+          origins: [...s.origins], perms: s.perms.map(p => [p.kind, p.origin]) }))), press('act', 'Vazgeç', only(() => { asked = ''; drawTraces(); })));
+      } else r.append(press('act danger', 'Siteyi Unut', only(() => { asked = s.name; drawTraces(); })));
+      rows.push(r);
+      if (openSite === s.name) rows.push(detail(s));
+    });
+    list.replaceChildren(...(rows.length ? rows : [el('div', 'note', 'Kayıt yok')]));
+  }
+
+  $('up').onclick = () => kind === 'drawer' ? closeDrop() : openDrawer(section);
+  // The name and folder fields of a bookmark, for saving a new one and for changing one.
+  function markFields(box, start, send_, resized) {
+    const field = (label, control) => { control.classList.add('fld'); const f = el('div', 'field'); f.append(el('div', 'label', label), control); box.append(f); return control; };
+    const name = field('Ad', el('input')); name.spellcheck = false; name.value = start.name;
+    const NEW = '\n'; // cannot be a folder name
+    const folder = field('Klasör', el('select'));
+    const names = [...new Set(S.bookmarks.map(x => x.folder).filter(Boolean))];
+    [['', 'Genel'], ...names.map(n => [n, n]), [NEW, '+ Yeni Klasör']]
+      .forEach(([value, text]) => { const o = el('option', '', text); o.value = value; folder.append(o); });
+    folder.value = start.folder;
+    const fresh = el('input', 'fld'); fresh.placeholder = 'Klasör Adı'; fresh.spellcheck = false; fresh.hidden = true; box.append(fresh);
+    folder.onchange = () => { fresh.hidden = folder.value !== NEW; resized(); if (!fresh.hidden) fresh.focus(); };
+    const save = () => send_(name.value, folder.value === NEW ? fresh.value : folder.value);
+    [name, fresh].forEach(i => i.addEventListener('keydown', e => { if (e.key === 'Enter') save(); }));
+    const acts = el('div', 'acts'); acts.append(press('act main', 'Kaydet', save)); box.append(acts);
+    setTimeout(() => name.select(), 0);
+    return acts;
+  }
+  starEl.onclick = () => {
+    if (kind === 'save') return closeDrop();
+    const cur = S.tabs.find(t => t.id === S.active);
+    const at = starEl.getBoundingClientRect();
+    openDrop('save', 'pop', { left: Math.max(8, at.right - 260), width: 260 }, d => {
+      const start = S.bm || { name: (cur && cur.title) || '', folder: '' };
+      const acts = markFields(d, start, (name, folder) => { send({ cmd: 'bm_save', name, folder }); closeDrop(); }, () => { dropEl.style.height = inner.offsetHeight + 'px'; });
+      if (S.bm) acts.append(press('act', 'Sil', () => { send({ cmd: 'bm_del' }); closeDrop(); }));
+    });
+  };
+  // The row of a bookmark turns into its fields, in place.
+  function editMark(row, b) {
+    const box = el('div', 'edit');
+    const redraw = () => select('bookmarks');
+    markFields(box, b, (name, folder) => { send({ cmd: 'bm_edit', url: b.url, name, folder }); redraw(); }, () => {}).append(press('act', 'Vazgeç', redraw));
+    row.replaceWith(box);
+  }
+  // A folder's heading turns into its name; Enter keeps it, anything else leaves it as it was.
+  function renameFolder(head, folder) {
+    const i = el('input', 'fld'); i.value = folder; i.spellcheck = false;
+    i.onkeydown = (e) => { if (e.key === 'Enter') { send({ cmd: 'bm_folder', from: folder, to: i.value }); select('bookmarks'); } };
+    i.onblur = () => { if (i.isConnected) i.replaceWith(head); };
+    head.replaceWith(i); i.select();
+  }
+
+  $('plus').onclick = () => { closeDrop(); send({ cmd: 'new' }); };
+  $('incog').onclick = () => { closeDrop(); send({ cmd: 'private' }); };
+
+  // Sekme grupları: a chip next to the tabs that opens its own tabs upward.
+  const TINTS = ['#b79cff', '#6ea8ff', '#5fd97a', '#ffd166', '#ff9f5c', '#ff5c5c', '#ff8fd0', '#9aa4b2'];
+  const FOLDER = '<svg class="folder" viewBox="0 0 16 16"><path d="M1.5 4.5a1 1 0 0 1 1-1h3.6l1.6 1.8h5.800a1 1 0 0 1 1 1v6.200a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1z"/></svg>';
+  $('folder').innerHTML = FOLDER;
+  let openId = 0; // the group whose list is open
+  const groupOf = (id) => (S.groups || []).find(g => g.id === id);
+  const nameOf = (t) => t.title || (t.private ? 'Gizli Sekme' : 'Yeni Sekme');
+  // The new-group button sits above the star, whatever the width of the total next to it.
+  const alignFolder = () => {
+    const row = $('folder').parentElement.getBoundingClientRect(), total = $('total').getBoundingClientRect();
+    $('folder').style.marginRight = Math.max(0, row.right - total.left + 4) + 'px';
+  };
+  const placeAt = (node, width) => {
+    const r = node.getBoundingClientRect();
+    return { left: Math.max(8, Math.min(innerWidth - width - 8, r.left)), width };
+  };
+  const resize = () => { dropEl.style.height = inner.offsetHeight + 'px'; };
+
+  const chips = new Map();
+  function paintGroups() {
+    const box = $('groups');
+    for (const [id, c] of chips) if (!groupOf(id)) { chips.delete(id); c.remove(); }
+    for (const g of S.groups) {
+      let c = chips.get(g.id);
+      if (!c) {
+        c = press('chip', '', () => kind === 'group' && openId === g.id ? closeDrop() : openGroup(g.id));
+        c.dataset.id = g.id; c.innerHTML = FOLDER + '<b></b><small></small>';
+        chips.set(g.id, c); box.append(c);
+      }
+      const mine = S.tabs.filter(t => t.group === g.id);
+      c.style.setProperty('--tint', g.color);
+      c.title = g.name;
+      c.querySelector('b').textContent = g.name;
+      c.querySelector('small').textContent = mine.length || '';
+      c.classList.toggle('on', mine.some(t => t.id === S.active));
+    }
+  }
+  function openGroup(id) {
+    openId = id;
+    openDrop('group', 'pop', placeAt(chips.get(id), 280), d => d.append(el('div', 'gbox')));
+    paintGroup();
+  }
+  function paintGroup() {
+    const box = inner.querySelector('.gbox'), g = groupOf(openId);
+    if (!g) return closeDrop();
+    const head = el('div', 'ghead'), list = el('div', 'glist');
+    head.style.setProperty('--tint', g.color);
+    head.innerHTML = FOLDER;
+    head.append(el('b', '', g.name), press('x', '✎', (e) => { e.stopPropagation(); groupForm(g); }));
+    for (const t of S.tabs.filter(t => t.group === g.id)) {
+      const row = item(nameOf(t), t.sleeping ? 'uyuyor' : W.tabs[t.id] ? W.tabs[t.id] + ' MB' : '', () => { closeDrop(); send({ cmd: 'switch', id: t.id }); });
+      row.dataset.id = t.id;
+      row.classList.toggle('active', t.id === S.active);
+      row.prepend(favicon(t.icon));
+      row.append(press('x', '×', (e) => { e.stopPropagation(); send({ cmd: 'close', id: t.id }); }));
+      draggable(row, t.id);
+      list.append(row);
+    }
+    if (!list.children.length) list.append(el('div', 'note', 'Boş Grup'));
+    const at = box.querySelector('.glist')?.scrollTop || 0;
+    box.replaceChildren(head, list);
+    list.scrollTop = at;
+    resize();
+  }
+  // Name and colour, for a new group and for changing one.
+  function groupForm(g) {
+    const at = g ? chips.get(g.id) : $('folder');
+    openDrop(g ? 'gedit' : 'gnew', 'pop', placeAt(at, 260), d => {
+      let tint = g ? g.color : TINTS[0];
+      const field = el('div', 'field'), name = el('input', 'fld'), swatches = el('div', 'swatches');
+      name.spellcheck = false; name.maxLength = 40; name.value = g ? g.name : ''; name.placeholder = 'Grup Adı';
+      field.append(el('div', 'label', g ? 'Grubu Düzenle' : 'Yeni Sekme Grubu'), name);
+      for (const c of TINTS) {
+        const b = press(c === tint ? 'on' : '', '', () => { tint = c; [...swatches.children].forEach(x => x.classList.toggle('on', x === b)); });
+        b.style.setProperty('--tint', c); swatches.append(b);
+      }
+      const save = () => { send({ cmd: g ? 'group_edit' : 'group_new', group: g ? g.id : 0, name: name.value, color: tint }); closeDrop(); };
+      name.onkeydown = (e) => { if (e.key === 'Enter') save(); };
+      const acts = el('div', 'acts'); acts.append(press('act main', g ? 'Kaydet' : 'Oluştur', save));
+      if (g) acts.append(press('act danger', 'Grubu Sil', () => { send({ cmd: 'group_del', group: g.id }); closeDrop(); }));
+      d.append(field, swatches, acts);
+      setTimeout(() => name.focus(), 0);
+    });
+  }
+  $('folder').onclick = () => kind === 'gnew' ? closeDrop() : groupForm(null);
+
+  // Dragging a tab, from the bar or out of a group's list: to another place, into a group or out of it.
+  let drag = null, dragged = false;
+  function draggable(node, id) {
+    node.addEventListener('mousedown', e => { if (e.button === 0 && !e.target.closest('button')) drag = { id, node, x: e.clientX, y: e.clientY }; });
+  }
+  const unmark = () => document.querySelectorAll('.before, .after, .over').forEach(n => n.classList.remove('before', 'after', 'over'));
+  // Where a tab let go here would land, with the sign for it drawn.
+  function landing(x, y) {
+    unmark();
+    const under = document.elementFromPoint(x, y);
+    if (!under) return null;
+    const place = (rows, past, group) => {
+      const others = rows.filter(r => +r.dataset.id !== drag.id), next = others.find(r => !past(r.getBoundingClientRect()));
+      if (next) next.classList.add('before'); else others.at(-1)?.classList.add('after');
+      return { before: next ? +next.dataset.id : 0, group };
+    };
+    if (y >= innerHeight - BAR) {
+      const chip = under.closest('.chip');
+      if (chip) { chip.classList.add('over'); return { before: 0, group: +chip.dataset.id }; }
+      return place([...tabsEl.querySelectorAll('.tab:not(.gone)')], r => x >= r.left + r.width / 2, 0);
+    }
+    if (kind === 'group' && under.closest('#drop')) return place([...inner.querySelectorAll('.item')], r => y >= r.top + r.height / 2, openId);
+    return null;
+  }
+  function endDrag(move) {
+    if (!drag) return;
+    const d = drag; drag = null;
+    if (!d.ghost) return;
+    d.ghost.remove(); d.node.classList.remove('dragged'); unmark();
+    dragged = true; setTimeout(() => { dragged = false; }, 0); // the click that follows is not a click
+    if (move && d.to) send({ cmd: 'move', id: d.id, ...d.to });
+    if (kind === 'group') paintGroup();
+  }
+  addEventListener('mousemove', e => {
+    if (!drag) return;
+    if (!(e.buttons & 1)) return endDrag(false);
+    if (!drag.ghost) {
+      if (Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 6) return;
+      const t = S.tabs.find(t => t.id === drag.id);
+      if (!t) { drag = null; return; }
+      drag.ghost = el('div', 'ghost'); drag.ghost.append(favicon(t.icon), el('span', '', nameOf(t)));
+      document.body.append(drag.ghost);
+      drag.node.classList.add('dragged');
+    }
+    // Only the bar and the open list are part of the window: the ghost stays inside them.
+    const g = drag.ghost, list = kind === 'group' ? dropEl.getBoundingClientRect() : null;
+    const over = list && e.clientX >= list.left && e.clientX <= list.right;
+    g.style.left = Math.max(8, Math.min(innerWidth - g.offsetWidth - 8, e.clientX + 6)) + 'px';
+    g.style.top = Math.max(over ? list.top : innerHeight - BAR + 4, Math.min(innerHeight - g.offsetHeight - 8, e.clientY - 17)) + 'px';
+    drag.to = landing(e.clientX, e.clientY);
+  });
+  addEventListener('mouseup', () => endDrag(true));
+  addEventListener('blur', () => endDrag(false));
+  addEventListener('click', e => { if (dragged) { e.stopPropagation(); e.preventDefault(); dragged = false; } }, true);
+  $('back').onclick = () => send({ cmd: 'back' });
+  $('fwd').onclick = () => send({ cmd: 'fwd' });
+  $('reload').onclick = () => send({ cmd: 'reload' });
+
+  const SITES = ('youtube.com google.com github.com discord.com modrinth.com curseforge.com minecraft.net namemc.com twitch.tv reddit.com ' +
+    'x.com instagram.com facebook.com tiktok.com netflix.com spotify.com wikipedia.org amazon.com trendyol.com hepsiburada.com n11.com ' +
+    'sahibinden.com eksisozluk.com gmail.com outlook.com whatsapp.com telegram.org chatgpt.com claude.ai openai.com anthropic.com ' +
+    'stackoverflow.com gitlab.com npmjs.com crates.io rust-lang.org docs.rs nvidia.com steampowered.com epicgames.com roblox.com ' +
+    'fabricmc.net papermc.io spigotmc.org hypixel.net planetminecraft.com mojang.com linkedin.com pinterest.com bing.com ebay.com ' +
+    'aliexpress.com tdk.gov.tr meb.gov.tr eba.gov.tr turkiye.gov.tr hurriyet.com.tr sabah.com.tr ntv.com.tr sozcu.com.tr mynet.com ' +
+    'donanimhaber.com webtekno.com shiftdelete.net mega.nz drive.google.com docs.google.com translate.google.com maps.google.com ' +
+    'figma.com canva.com notion.so vercel.com cloudflare.com imdb.com steamcommunity.com kick.com').split(' ');
+  function suggest() {
+    const q = urlEl.value.trim();
+    if (q.length < 2) { if (kind === 'suggest') closeDrop(); return; }
+    send({ cmd: 'suggest', q });
+  }
+  const pretty = (u) => u.replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, '');
+  function showSuggest(data) {
+    if (document.activeElement !== urlEl || urlEl.value.trim() !== data.q) return;
+    const q = data.q.toLowerCase();
+    const sites = q.includes(' ') ? [] : [
+      ...SITES.filter(s => s.startsWith(q)),
+      ...SITES.filter(s => !s.startsWith(q) && s.split('.')[0].includes(q)),
+    ];
+    const seen = new Set(), m = [];
+    [...data.urls.map(([words, u]) => [words || pretty(u), u]), ...sites.map(s => [s, s])].forEach(([label, url]) => {
+      if (m.length < 5 && !seen.has(label)) { seen.add(label); m.push([label, url]); }
+    });
+    if (!m.length) { if (kind === 'suggest') closeDrop(); return; }
+    const r = urlEl.getBoundingClientRect();
+    // Best match last, next to the address box.
+    openDrop('suggest', 'pop', { left: r.left, width: r.width }, d => m.reverse().forEach(([label, url]) => {
+      const row = el('div', 'sg', label);
+      row.onmousedown = (e) => { e.preventDefault(); go(url); urlEl.blur(); };
+      d.append(row);
+    }));
+  }
+  urlEl.addEventListener('input', suggest);
+  urlEl.addEventListener('blur', () => { if (kind === 'suggest') closeDrop(); });
+  urlEl.addEventListener('keydown', e => {
+    const rows = kind === 'suggest' ? [...inner.querySelectorAll('.sg')] : [];
+    const at = rows.findIndex(r => r.classList.contains('on'));
+    if (rows.length && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+      e.preventDefault();
+      // The arrows go round: the address box, then the rows from top to bottom, then the box again.
+      const next = (at + 1 + (e.key === 'ArrowUp' ? -1 : 1) + rows.length + 1) % (rows.length + 1) - 1;
+      rows.forEach((r, i) => r.classList.toggle('on', i === next));
+    } else if (e.key === 'Enter') {
+      if (at >= 0) return rows[at].onmousedown(e); // the marked suggestion, as if clicked
+      closeDrop(); send({ cmd: 'go', text: urlEl.value }); urlEl.blur();
+    }
+  });
+  urlEl.addEventListener('focus', () => urlEl.select());
+  $('mark16').src = $('logo').src;
+  // The opening screen leaves when the first page is there; the timer covers a page that never reports.
+  const HOLD = 1400, born = performance.now(); // shortest time on screen, in ms
+  let leaving = false;
+  function openingDone() {
+    const splash = $('splash');
+    if (!splash || leaving) return;
+    leaving = true;
+    setTimeout(() => {
+      splash.classList.add('out');
+      setTimeout(() => { splash.remove(); send({ cmd: 'drop', open: false }); }, S.settings.animations === false ? 0 : 360);
+    }, Math.max(0, HOLD - (performance.now() - born)));
+  }
+  setTimeout(openingDone, 4000);
+  send({ cmd: 'ready' });
+</script>
+</body>
+</html>

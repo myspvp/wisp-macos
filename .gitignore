@@ -1,0 +1,6 @@
+/target
+/dist
+/wisp.exe
+/wisp.exe.old
+# old engine profile (cookies, sessions): must never be uploaded
+*.WebView2/
