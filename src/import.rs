@@ -8,6 +8,14 @@ use serde_json::Value;
 
 use crate::store::{Bookmark, Visit};
 
+#[cfg(target_os = "macos")]
+const BROWSERS: [(&str, &str); 3] = [
+    ("Brave", "BraveSoftware/Brave-Browser"),
+    ("Chrome", "Google/Chrome"),
+    ("Edge", "Microsoft Edge"),
+];
+
+#[cfg(windows)]
 const BROWSERS: [(&str, &str); 3] = [
     ("Brave", r"BraveSoftware\Brave-Browser\User Data"),
     ("Chrome", r"Google\Chrome\User Data"),
@@ -69,8 +77,9 @@ fn walk(node: &Value, folder: &str, out: &mut Vec<Bookmark>) {
     }
 }
 
-// Windows ships SQLite itself.
-#[link(name = "winsqlite3", kind = "raw-dylib")]
+// Windows and macOS ship SQLite themselves.
+#[cfg_attr(windows, link(name = "winsqlite3", kind = "raw-dylib"))]
+#[cfg_attr(not(windows), link(name = "sqlite3"))]
 unsafe extern "system" {
     fn sqlite3_open_v2(file: *const u8, db: *mut isize, flags: i32, vfs: *const u8) -> i32;
     fn sqlite3_prepare_v2(db: isize, sql: *const u8, len: i32, statement: *mut isize, tail: *mut *const u8) -> i32;

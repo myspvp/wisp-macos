@@ -19,7 +19,10 @@ use webview2_com::{
     NewWindowRequestedEventHandler, PermissionRequestedEventHandler, SourceChangedEventHandler, WebMessageReceivedEventHandler, WebResourceRequestedEventHandler, WindowCloseRequestedEventHandler, take_pwstr,
 };
 use windows_core::{HSTRING, Interface, PWSTR, w};
-use wry::{WebView, WebViewExtWindows};
+use tao::dpi::PhysicalSize;
+use tao::platform::windows::{IconExtWindows, WindowBuilderExtWindows, WindowExtWindows};
+use tao::window::{Icon, Window, WindowBuilder};
+use wry::{MemoryUsageLevel, WebView, WebViewBuilder, WebViewBuilderExtWindows, WebViewExtWindows};
 
 /// Page background while nothing is painted yet, matching the toolbar.
 pub const DARK: (u8, u8, u8, u8) = (11, 11, 11, 255);
@@ -38,7 +41,52 @@ pub fn background(view: &WebView, dark: bool) {
 
 /// Engine features switched off. The library underneath would also switch off SmartScreen; this list leaves it on.
 /// Every view of one profile must be started with the same text.
-pub const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI --autoplay-policy=no-user-gesture-required";
+const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI --autoplay-policy=no-user-gesture-required";
+
+pub fn window(builder: WindowBuilder) -> WindowBuilder {
+    builder
+        .with_window_icon(Icon::from_resource(1, Some(PhysicalSize::new(32, 32))).ok())
+        .with_taskbar_icon(Icon::from_resource(1, Some(PhysicalSize::new(48, 48))).ok())
+        .with_decorations(false) // the toolbar page draws the title strip; the side and bottom edges still resize
+}
+
+/// What the message boxes are owned by.
+pub fn handle(window: &Window) -> isize {
+    window.hwnd() as isize
+}
+
+/// What the view of a window a page asked for must share with that page's view.
+pub type Opener = ICoreWebView2Environment;
+
+/// Engine settings of a page view. Messages and loads come from `hook` here, so the two callbacks are not needed.
+pub fn prepare<'a>(builder: WebViewBuilder<'a>, _private: bool, opener: Option<&Opener>, _on_message: impl Fn(String) + 'static, _on_load: impl Fn(String) + 'static) -> WebViewBuilder<'a> {
+    let builder = prepare_ui(builder);
+    match opener {
+        Some(environment) => builder.with_environment(environment.clone()),
+        None => builder,
+    }
+}
+
+pub fn prepare_ui(builder: WebViewBuilder) -> WebViewBuilder {
+    builder
+        .with_browser_extensions_enabled(true) // every view of one profile must agree on this
+        .with_additional_browser_args(BROWSER_ARGS)
+        .with_background_color(DARK)
+}
+
+pub fn ui_html(html: String) -> String {
+    html
+}
+
+/// Work done once at start. Clicks on a page reach us through `hook`, and there are no lists to wait for.
+pub fn setup(_on_page_click: impl Fn() + 'static, _on_rules_ready: impl Fn() + 'static) {
+    start_menu_shortcut();
+}
+
+/// Background tabs keep running but give back memory.
+pub fn memory_low(view: &WebView, low: bool) {
+    let _ = view.set_memory_usage_level(if low { MemoryUsageLevel::Low } else { MemoryUsageLevel::Normal });
+}
 
 /// Microsoft SmartScreen: the warning page for dangerous sites and downloads.
 pub fn safe_browsing(view: &WebView, on: bool) {
@@ -107,8 +155,17 @@ pub struct Popup {
 unsafe impl Send for Popup {}
 
 impl Popup {
+    /// Puts the view `make` builds into the waiting window; loads `url` in it if the engine would not take it.
+    pub fn finish(self, page: &WebView, url: &str, make: impl FnOnce(&Opener) -> (u32, WebView)) -> (u32, WebView) {
+        let (id, view) = make(&page.environment());
+        if !self.put(&view) {
+            let _ = view.load_url(url);
+        }
+        (id, view) // dropping `self` lets the waiting page go on
+    }
+
     /// False if the engine would not take the view.
-    pub fn put(&self, view: &WebView) -> bool {
+    fn put(&self, view: &WebView) -> bool {
         unsafe { self.args.SetNewWindow(&view.webview()) }.is_ok()
     }
 }
@@ -418,7 +475,7 @@ fn profile<T: Interface>(view: &WebView) -> Option<T> {
 }
 
 /// Puts the program into the Start menu, so Windows search finds it wherever its file is.
-pub fn start_menu_shortcut() {
+fn start_menu_shortcut() {
     let (Some(roaming), Ok(exe)) = (std::env::var_os("APPDATA"), std::env::current_exe()) else { return };
     let link = Path::new(&roaming).join(r"Microsoft\Windows\Start Menu\Programs\Wisp.lnk");
     unsafe {

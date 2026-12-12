@@ -1,6 +1,7 @@
 //! The ad blocker: which servers are on the list of ad and tracker hosts.
 //! The list is searched where it lies inside the program file, so it takes no memory of its own.
 
+#[cfg(any(windows, test))]
 use std::cmp::Ordering;
 
 const LIST: &str = include_str!("blocklist.txt"); // licence and comments, a blank line, then sorted host names
@@ -13,13 +14,36 @@ pub fn host_of(url: &str) -> &str {
     host.split(':').next().unwrap_or("")
 }
 
+#[cfg(any(windows, test))]
 /// True if a request for `url`, made by the page at `page`, goes to a listed server. A site's own server never counts.
 pub fn blocked(url: &str, page: &str) -> bool {
     let host = host_of(url);
     !host.is_empty() && host != host_of(page) && listed(LIST.split_once("\n\n").map_or("", |p| p.1), host)
 }
 
+/// Part `part` of the list as WebKit content rules (one list may hold 50 000 on older Macs); None past the end.
+#[cfg(any(target_os = "macos", test))]
+pub fn webkit_rules(part: usize) -> Option<String> {
+    let rules: Vec<String> = LIST
+        .split_once("\n\n")?
+        .1
+        .lines()
+        .filter(|h| !h.is_empty() && h.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b)))
+        .skip(part * 50_000)
+        .take(50_000)
+        .map(|h| format!(r#"{{"trigger":{{"url-filter":"^[a-z]+://{}[:/]","load-type":["third-party"]}},"action":{{"type":"block"}}}}"#, h.replace('.', r"\\.")))
+        .collect();
+    (!rules.is_empty()).then(|| format!("[{}]", rules.join(",")))
+}
+
+/// Names the compiled lists, so a changed list is compiled again.
+#[cfg(target_os = "macos")]
+pub fn stamp() -> usize {
+    LIST.len()
+}
+
 /// Binary search over lines sorted byte by byte.
+#[cfg(any(windows, test))]
 fn listed(sorted: &str, name: &str) -> bool {
     let bytes = sorted.as_bytes();
     let (mut low, mut high) = (0, bytes.len()); // both always at the start of a line
@@ -38,6 +62,20 @@ fn listed(sorted: &str, name: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn content_rules_for_webkit() {
+        let mut total = 0;
+        for part in 0.. {
+            let Some(json) = super::webkit_rules(part) else { break };
+            let rules: Vec<serde_json::Value> = serde_json::from_str(&json).unwrap();
+            assert!(rules.len() <= 50_000);
+            // Every dot of the host is escaped, or the pattern would match other servers too.
+            assert!(rules.iter().all(|r| r["trigger"]["url-filter"].as_str().is_some_and(|f| f.starts_with("^[a-z]+://") && f.ends_with("[:/]") && !f.replace("\\.", "").contains('.'))));
+            total += rules.len();
+        }
+        assert!(total > 50_000);
+    }
+
     use super::*;
 
     #[test]

@@ -17,6 +17,9 @@ fn entry(out: &mut Vec<u8>, kind: u16, name: u16, data: &[u8]) {
 
 fn main() {
     println!("cargo:rerun-if-changed=src/wisp.ico");
+    if env::var_os("CARGO_CFG_WINDOWS").is_none() {
+        return; // the icon resource is a Windows thing; mac/kur.command makes the Mac one
+    }
     let ico = fs::read("src/wisp.ico").expect("src/wisp.ico");
     let word = |i: usize| u16::from_le_bytes([ico[i], ico[i + 1]]);
     let long = |i: usize| word(i) as usize | (word(i + 2) as usize) << 16;

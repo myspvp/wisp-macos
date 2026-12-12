@@ -1,0 +1,14 @@
+Wisp (macOS) kurulumu
+
+Gerekenler: internet, birkaç GB boş yer. Betik eksikse Apple'ın komut satırı araçlarını ve Rust'ı kurar.
+
+1. Zip'i çift tıklayıp aç.
+2. "Wisp Kur.command" dosyasına çift tıkla.
+   macOS "açılamıyor" derse: Sistem Ayarları > Gizlilik ve Güvenlik > en altta "Yine de Aç".
+   Olmazsa Terminal'i aç, bash yazıp bir boşluk bırak, dosyayı pencereye sürükle ve Enter'a bas.
+3. Komut satırı araçları kurulduysa bitince dosyayı yeniden çalıştır.
+4. Sonunda aynı klasörde Wisp.app çıkar. Çift tıkla aç.
+
+Bu sürüm bir Mac'te henüz hiç çalıştırılmadı. Sorun olursa ekranın ve Terminal yazılarının fotoğrafını gönder.
+
+Mac sürümünde olmayanlar: Chrome eklentileri, otomatik güncelleme, şifre kaydetme, site izin listesi.

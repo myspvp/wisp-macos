@@ -11,7 +11,7 @@ use windows::Win32::Security::Cryptography::{
 };
 
 // "https://github.com/OWNER/REPOSITORY/releases/latest/download"; empty = no updates.
-const RELEASES: &str = "https://github.com/myspvp/wisp/releases/latest/download";
+const RELEASES: &str = "https://github.com/myspvp/wisp-windows/releases/latest/download";
 const KEY: &[u8] = include_bytes!("update.pub"); // the public half; the signing half never leaves the author's computer
 
 pub fn start() {

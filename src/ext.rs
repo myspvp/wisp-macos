@@ -2,13 +2,22 @@
 //! The engine only loads unpacked folders, so the package is fetched and unpacked here with Windows' own curl and tar.
 
 use std::fs;
+#[cfg(windows)]
 use std::os::windows::process::CommandExt;
 use std::path::Path;
+#[cfg(windows)]
 use std::process::Command;
 
 use serde_json::{Value, json};
 
+/// Extensions are Chrome's; WebKit cannot load them.
+#[cfg(target_os = "macos")]
+fn tool(_name: &str, _dir: Option<&Path>, _args: &[&str]) -> Result<Vec<u8>, String> {
+    Err("Mac'te eklenti yok".into())
+}
+
 /// Runs a tool that ships with Windows, without a console window; gives what it printed.
+#[cfg(windows)]
 fn tool(name: &str, dir: Option<&Path>, args: &[&str]) -> Result<Vec<u8>, String> {
     let root = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
     let mut command = Command::new(Path::new(&root).join("System32").join(name));

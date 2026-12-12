@@ -1,2 +1,4 @@
 # The blocker searches this file byte by byte: its line endings must stay as they are.
 src/blocklist.txt -text
+# A shell script with Windows line ends does not run on a Mac.
+*.command text eol=lf

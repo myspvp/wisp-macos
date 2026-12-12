@@ -1,16 +1,29 @@
-//! The opening sound: a soft rising shimmer made here (no sound file) and played by Windows itself.
+//! The opening sound: a soft rising shimmer made here (no sound file) and played by the system itself.
 //! Played through the engine it would keep the engine's sound process, and its memory, alive.
 
 use std::f64::consts::TAU;
+#[cfg(windows)]
 use std::sync::OnceLock;
 
 const RATE: u32 = 44_100;
 
+#[cfg(windows)]
 #[link(name = "winmm", kind = "raw-dylib")]
 unsafe extern "system" {
     fn PlaySoundW(sound: *const u8, module: isize, flags: u32) -> i32;
 }
 
+#[cfg(target_os = "macos")]
+pub fn play() {
+    std::thread::spawn(|| {
+        let file = std::env::temp_dir().join("wisp-open.wav");
+        if std::fs::write(&file, wave()).is_ok() {
+            let _ = std::process::Command::new("/usr/bin/afplay").arg(&file).status();
+        }
+    });
+}
+
+#[cfg(windows)]
 pub fn play() {
     static WAVE: OnceLock<Vec<u8>> = OnceLock::new(); // must outlive the playing, which goes on in the background
     const ASYNC: u32 = 1;

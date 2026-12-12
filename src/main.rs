@@ -3,27 +3,32 @@
 mod adblock;
 mod ext;
 mod import;
+#[cfg_attr(target_os = "macos", path = "mac.rs")]
 mod platform;
+#[cfg(target_os = "macos")]
+mod passwords;
 mod scan;
 mod sound;
 mod store;
 mod update;
 
+use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::collections::hash_map::RandomState;
 use std::fmt::Write;
 use std::hash::{BuildHasher, Hasher};
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 use serde_json::json;
-use tao::dpi::{LogicalPosition, LogicalSize, PhysicalSize};
+use tao::dpi::{LogicalPosition, LogicalSize};
 use tao::event::{Event, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy};
-use tao::platform::windows::{IconExtWindows, WindowBuilderExtWindows, WindowExtWindows};
-use tao::window::{Icon, ResizeDirection, Window, WindowBuilder};
-use wry::{MemoryUsageLevel, Rect, WebContext, WebView, WebViewBuilder, WebViewBuilderExtWindows, WebViewExtWindows};
+use tao::window::{ResizeDirection, Window, WindowBuilder};
+use wry::{Rect, WebContext, WebView, WebViewBuilder};
 
 use platform::Guard;
 use store::{Bookmark, SavedGroup, Settings, Store, host};
@@ -79,14 +84,26 @@ struct Group {
     private: bool, // made in private mode: shown only there, never written down
 }
 
-/// What every content webview needs.
+/// What every content webview needs. A copy is handed to whatever has to make views later.
+#[derive(Clone)]
 struct Engine {
-    window: Window,
+    window: Rc<Window>,
     proxy: EventLoopProxy<Msg>,
-    ctx: WebContext,
+    ctx: Rc<RefCell<WebContext>>,
     guard: Guard,
-    ask_download: std::rc::Rc<std::cell::Cell<bool>>,
-    safe_browsing: std::rc::Rc<std::cell::Cell<bool>>,
+    ask_download: Rc<Cell<bool>>,
+    safe_browsing: Rc<Cell<bool>>,
+}
+
+/// Tabs and groups are numbered from one row.
+fn new_id() -> u32 {
+    static NEXT: AtomicU32 = AtomicU32::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
+/// True for the addresses a page may open a window at.
+fn may_open(url: &str) -> bool {
+    url.is_empty() || ["http", "chrome-extension://", "about:", "blob:"].iter().any(|p| url.starts_with(p))
 }
 
 fn encode(s: &str) -> String {
@@ -125,8 +142,12 @@ fn normalize(text: &str, engine: &str) -> String {
 fn search_query(url: &str) -> Option<String> {
     // Results pages may put other parameters before q=.
     let params = ["duckduckgo", "google", "bing"].iter().find_map(|e| url.strip_prefix(search_prefix(e).strip_suffix("q=")?))?;
-    let q = params.split('&').find_map(|p| p.strip_prefix("q="))?;
-    let b = q.as_bytes();
+    decode(params.split('&').find_map(|p| p.strip_prefix("q="))?)
+}
+
+/// The text of an address part: %XX and + taken back.
+fn decode(part: &str) -> Option<String> {
+    let b = part.as_bytes();
     let (mut out, mut i) = (Vec::new(), 0);
     while i < b.len() {
         match b[i] {
@@ -197,18 +218,17 @@ fn parked_bounds(window: &Window) -> Rect {
 }
 
 /// `url` is loaded, unless the view is for a window `opener` asked for: the engine loads that one itself.
-fn make_view(e: &mut Engine, id: u32, url: &str, private: bool, zoom: u64, opener: Option<&WebView>) -> WebView {
+fn make_view(e: &Engine, id: u32, url: &str, private: bool, zoom: u64, opener: Option<&platform::Opener>) -> WebView {
     let (title, done) = (e.proxy.clone(), e.proxy.clone());
-    let (ask, hwnd) = (e.ask_download.clone(), e.window.hwnd() as isize);
+    let (ask, hwnd) = (e.ask_download.clone(), platform::handle(&e.window));
+    let (message, load) = (e.proxy.clone(), e.proxy.clone());
     let bounds = content_bounds(&e.window);
-    let builder = WebViewBuilder::new_with_web_context(&mut e.ctx)
+    let mut ctx = e.ctx.borrow_mut();
+    let builder = WebViewBuilder::new_with_web_context(&mut ctx)
         .with_initialization_script(include_str!("ddg.js"))
         .with_initialization_script_for_main_only(include_str!("volume.js"), false)
         .with_incognito(private)
-        .with_browser_extensions_enabled(true) // every view of one profile must agree on this
-        .with_additional_browser_args(platform::BROWSER_ARGS)
         .with_visible(false)
-        .with_background_color(platform::DARK)
         .with_bounds(bounds)
         .with_document_title_changed_handler(move |t| {
             let _ = title.send_event(Msg::Title(id, t));
@@ -223,10 +243,25 @@ fn make_view(e: &mut Engine, id: u32, url: &str, private: bool, zoom: u64, opene
             }
             allow
         });
-    let builder = match opener {
-        Some(v) => builder.with_environment(v.environment()),
-        None => builder.with_url(url),
-    };
+    let mut builder = platform::prepare(
+        builder,
+        private,
+        opener,
+        move |body| {
+            let _ = message.send_event(Msg::Page(body));
+        },
+        move |u| {
+            let _ = load.send_event(Msg::Url(id, u));
+            let _ = load.send_event(Msg::Loaded(id));
+        },
+    );
+    if opener.is_none() {
+        builder = builder.with_url(url);
+    }
+    #[cfg(target_os = "macos")]
+    {
+        builder = popups(builder, e, id, private);
+    }
     let view = builder.build_as_child(&e.window).expect("webview");
     let (pu, pp, pl) = (e.proxy.clone(), e.proxy.clone(), e.proxy.clone());
     let (pi, pf, pm, pc) = (e.proxy.clone(), e.proxy.clone(), e.proxy.clone(), e.proxy.clone());
@@ -262,6 +297,23 @@ fn make_view(e: &mut Engine, id: u32, url: &str, private: bool, zoom: u64, opene
     let _ = view.set_bounds(parked_bounds(&e.window));
     let _ = view.set_visible(true);
     view
+}
+
+/// WebKit wants the view of a new window at once, so it is made here and handed to the tabs afterwards.
+#[cfg(target_os = "macos")]
+fn popups<'a>(builder: WebViewBuilder<'a>, e: &Engine, from: u32, private: bool) -> WebViewBuilder<'a> {
+    let e = e.clone();
+    builder.with_new_window_req_handler(move |url, features| {
+        if !may_open(&url) {
+            return wry::NewWindowResponse::Deny;
+        }
+        let id = new_id();
+        let view = make_view(&e, id, "", private, 100, Some(&features.opener.target_configuration));
+        let popup = platform::Popup::new(id, view);
+        let page = popup.page();
+        let _ = e.proxy.send_event(Msg::Popup(from, url, popup));
+        wry::NewWindowResponse::Create { webview: page }
+    })
 }
 
 /// Cuts the toolbar page down to the title strip, the bottom bar and `drop`, the [x, y, width, height] of the open box.
@@ -300,7 +352,6 @@ struct App {
     active: u32,
     private: bool, // private mode: only private tabs and groups are shown
     other: u32,    // the tab shown when the mode was last left
-    next_id: u32,
     drop: Option<[f64; 4]>, // the open box next to a bar
     // When to give the shown page its white default back (it is dark while the page redraws).
     whiten_at: Option<Instant>,
@@ -324,7 +375,7 @@ impl App {
                 }
                 t.loaded = false;
                 t.ready_at = None;
-                t.view = Some(make_view(&mut self.engine, t.id, &t.url, t.private, zoom, None));
+                t.view = Some(make_view(&self.engine, t.id, &t.url, t.private, zoom, None));
             }
         }
         self.show_active();
@@ -339,23 +390,18 @@ impl App {
             platform::background(v, true);
             self.whiten_at = Some(Instant::now() + Duration::from_millis(400));
             let _ = v.set_visible(true);
-            let _ = v.set_memory_usage_level(MemoryUsageLevel::Normal);
+            platform::memory_low(v, false);
         }
         for v in self.tabs.iter().filter(|t| t.id != self.active).filter_map(|t| t.view.as_ref()) {
             let _ = v.set_visible(false);
-            // Background tabs keep running but give back memory.
-            let _ = v.set_memory_usage_level(MemoryUsageLevel::Low);
+            platform::memory_low(v, true);
         }
     }
 
-    fn take_id(&mut self) -> u32 {
-        self.next_id += 1;
-        self.next_id - 1
-    }
 
     fn open_tab(&mut self, url: Option<String>) {
         let url = url.unwrap_or_else(|| new_tab_url(&self.store, self.private));
-        let id = self.take_id();
+        let id = new_id();
         self.tabs.push(Tab::new(id, url, self.private));
         self.switch(id);
     }
@@ -363,9 +409,9 @@ impl App {
     /// The groups of last time, with their tabs asleep until clicked.
     fn restore_groups(&mut self) {
         for saved in self.store.groups() {
-            let group = self.take_id();
+            let group = new_id();
             for t in saved.tabs {
-                let id = self.take_id();
+                let id = new_id();
                 let url = if t.url.is_empty() { new_tab_url(&self.store, false) } else { t.url.clone() };
                 self.tabs.push(Tab { title: t.name, icon: t.icon, recorded: t.url, group: Some(group), ..Tab::new(id, url, false) });
             }
@@ -425,13 +471,13 @@ impl App {
         if opener.private != self.private {
             return; // a page of the mode that is not on screen
         }
-        let (id, private, zoom) = (self.next_id, opener.private, self.store.settings.zoom);
-        let view = make_view(&mut self.engine, id, "", private, zoom, Some(page));
-        if !popup.put(&view) {
-            let _ = view.load_url(&url);
-        }
-        drop(popup); // the waiting page goes on
-        self.next_id += 1;
+        let (private, zoom) = (opener.private, self.store.settings.zoom);
+        let engine = &self.engine;
+        let (id, view) = popup.finish(page, &url, |with| {
+            let id = new_id();
+            (id, make_view(engine, id, "", private, zoom, Some(with)))
+        });
+        let _ = view.zoom(zoom as f64 / 100.0);
         let url = if url.is_empty() { "about:blank".into() } else { url };
         self.tabs.push(Tab { opener: Some(from), view: Some(view), loaded: true, ..Tab::new(id, url, private) });
         self.switch(id);
@@ -478,6 +524,8 @@ impl App {
         self.engine.safe_browsing.set(s.safe_browsing);
         for v in self.tabs.iter().filter_map(|t| t.view.as_ref()) {
             platform::safe_browsing(v, s.safe_browsing);
+            #[cfg(target_os = "macos")]
+            platform::refresh(v, &self.engine.guard);
             let _ = v.zoom(s.zoom as f64 / 100.0);
         }
     }
@@ -561,6 +609,23 @@ impl App {
         });
     }
 
+    /// WebKit does not report address changes inside a page, nor a load that failed: both are looked up.
+    #[cfg(target_os = "macos")]
+    fn sync_pages(&mut self) {
+        for t in &mut self.tabs {
+            let Some(v) = &t.view else { continue };
+            if let Ok(u) = v.url()
+                && u.starts_with("http")
+                && u != t.url
+            {
+                let _ = self.engine.proxy.send_event(Msg::Url(t.id, u));
+            }
+            if !t.loaded && t.ready_at.is_none() && platform::stalled(v) {
+                t.ready_at = Some(Instant::now());
+            }
+        }
+    }
+
     fn imported(&mut self, marks: Vec<Bookmark>, visits: Vec<store::Visit>) -> String {
         let (marks, pages) = self.store.import(marks, visits);
         if marks > 0 {
@@ -578,6 +643,7 @@ impl App {
         let text = |k: &str| v[k].as_str().unwrap_or("").trim().to_string();
         let number = |k: &str| v[k].as_u64().unwrap_or(0) as u32;
         match v["cmd"].as_str().unwrap_or("") {
+            "ad_ready" => self.apply_settings(),
             "ready" if !self.tabs.iter().any(|t| t.group.is_none()) => {
                 if self.store.settings.startup_sound {
                     sound::play();
@@ -589,7 +655,7 @@ impl App {
             "private" => self.set_private(!self.private),
             "move" => self.move_tab(id, number("before"), number("group")),
             "group_new" => {
-                let (id, private) = (self.take_id(), self.private);
+                let (id, private) = (new_id(), self.private);
                 self.groups.push(Group { id, name: group_name(&text("name")), color: text("color"), private });
             }
             "group_edit" => {
@@ -691,10 +757,13 @@ impl App {
                 self.apply_settings();
             }
             "show_file" => {
-                // Only shows the file in Explorer; downloaded files are never run from here.
+                // Only shows the file in its folder; downloaded files are never run from here.
                 let path = text("path");
                 if self.store.downloads().iter().any(|d| d.path == path) {
+                    #[cfg(windows)]
                     let _ = std::process::Command::new("explorer").arg(format!("/select,{path}")).spawn();
+                    #[cfg(target_os = "macos")]
+                    let _ = std::process::Command::new("open").arg("-R").arg(path).spawn();
                 }
             }
             "traces" => self.send_traces(ui),
@@ -738,7 +807,7 @@ impl App {
             "ext_add" => {
                 let (id, name, icon) = (text("id"), text("name"), text("icon"));
                 let question = format!("\"{name}\" eklensin mi?\n\nEklentiler gezdiğin sayfaları okuyup değiştirebilir.");
-                if ext::is_id(&id) && platform::confirm(self.engine.window.hwnd() as isize, &question) {
+                if ext::is_id(&id) && platform::confirm(platform::handle(&self.engine.window), &question) {
                     let (dir, proxy) = (self.ext_dir.clone(), self.engine.proxy.clone());
                     std::thread::spawn(move || {
                         let page = ext::install(&dir, &id);
@@ -819,7 +888,11 @@ impl App {
             "open_file" => {
                 let path = text("path");
                 if self.store.downloads().iter().any(|d| d.path == path) && viewable(&path) {
+                    #[cfg(windows)]
                     self.open_tab(Some(file_address(&path)));
+                    // shortcut: WebKit will not load a file address into a tab, so the Mac's own viewer opens it.
+                    #[cfg(target_os = "macos")]
+                    let _ = std::process::Command::new("open").arg(&path).spawn();
                 }
             }
             "scan" => {
@@ -866,6 +939,7 @@ fn viewable(path: &str) -> bool {
     ["pdf", "png", "jpg", "jpeg", "gif", "webp", "bmp", "txt", "mp4", "webm", "mp3", "ogg", "wav"].contains(&ext.as_str())
 }
 
+#[cfg(windows)]
 fn file_address(path: &str) -> String {
     let parts: Vec<_> = path.split(['\\', '/']).map(encode).collect();
     format!("file:///{}", parts.join("/").replacen("%3A", ":", 1))
@@ -884,21 +958,24 @@ fn remember(dir: &Path, added: serde_json::Value) {
 
 /// The user's local application data folder.
 fn local_data() -> PathBuf {
-    std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."))
+    let found = if cfg!(windows) {
+        std::env::var_os("LOCALAPPDATA").map(PathBuf::from)
+    } else {
+        std::env::var_os("HOME").map(|home| PathBuf::from(home).join("Library/Application Support"))
+    };
+    found.unwrap_or_else(|| PathBuf::from("."))
 }
 
 fn main() {
-    let dir = local_data().join("WeakBrowser"); // the old name, so saved records stay
+    // On Windows still the old name, so saved records stay.
+    let dir = local_data().join(if cfg!(windows) { "WeakBrowser" } else { "Wisp" });
     let store = Store::open(dir.clone());
     let mut ctx = WebContext::new(Some(dir.join("webview")));
 
     let event_loop = EventLoopBuilder::<Msg>::with_user_event().build();
     let proxy = event_loop.create_proxy();
-    let window = WindowBuilder::new()
+    let window = platform::window(WindowBuilder::new())
         .with_title("Wisp")
-        .with_window_icon(Icon::from_resource(1, Some(PhysicalSize::new(32, 32))).ok())
-        .with_taskbar_icon(Icon::from_resource(1, Some(PhysicalSize::new(48, 48))).ok())
-        .with_decorations(false) // the toolbar page draws the title strip; the side and bottom edges still resize
         .with_background_color(platform::DARK) // seen for a moment whenever no page covers the window
         .with_inner_size(LogicalSize::new(1200.0, 800.0))
         .build(&event_loop)
@@ -911,11 +988,8 @@ fn main() {
     let mut tries = 0;
     let ui = loop {
         let ui_proxy = proxy.clone();
-        let built = WebViewBuilder::new_with_web_context(&mut ctx)
-            .with_browser_extensions_enabled(true)
-            .with_additional_browser_args(platform::BROWSER_ARGS)
-            .with_html(include_str!("ui.html").replace("{{INCOGNITO}}", include_str!("incognito.svg")))
-            .with_background_color(platform::DARK)
+        let built = platform::prepare_ui(WebViewBuilder::new_with_web_context(&mut ctx))
+            .with_html(platform::ui_html(include_str!("ui.html").replace("{{INCOGNITO}}", include_str!("incognito.svg"))))
             .with_bounds(Rect {
                 position: LogicalPosition::new(0.0, 0.0).into(),
                 size: LogicalSize::new(size.width, size.height).into(),
@@ -931,7 +1005,7 @@ fn main() {
                 std::thread::sleep(Duration::from_millis(500));
             }
             Err(e) => {
-                platform::alert(window.hwnd() as isize, &format!("Tarayıcı açılamadı:\n{e}"));
+                platform::alert(platform::handle(&window), &format!("Tarayıcı açılamadı:\n{e}"));
                 return;
             }
         }
@@ -939,16 +1013,24 @@ fn main() {
 
     // One view with the check on keeps it on for the whole profile: the toolbar page, which is our own, never asks.
     platform::safe_browsing(&ui, false);
-    platform::start_menu_shortcut();
+    let (click, ready) = (proxy.clone(), proxy.clone());
+    platform::setup(
+        move || {
+            let _ = click.send_event(Msg::PageFocused);
+        },
+        move || {
+            let _ = ready.send_event(Msg::Ui(r#"{"cmd":"ad_ready"}"#.into()));
+        },
+    );
     update::start();
     // Done at start, not at exit, so it cannot be cut off by the process closing.
     if store.settings.clear_cookies {
         platform::clear_browsing_data(&ui, &["cookies"]);
     }
 
-    let engine = Engine { window, proxy, ctx, guard: Guard::default(), ask_download: Default::default(), safe_browsing: Default::default() };
+    let engine = Engine { window: Rc::new(window), proxy, ctx: Rc::new(RefCell::new(ctx)), guard: Guard::default(), ask_download: Default::default(), safe_browsing: Default::default() };
     // The opening screen is the toolbar page shown over the whole window until the first page is there.
-    let mut app = App { engine, store, tabs: Vec::new(), groups: Vec::new(), active: 0, private: false, other: 0, next_id: 1, drop: Some([0.0, 0.0, size.width, size.height]), whiten_at: None, opening: true, own_focus: Instant::now(), ext_dir: dir.join("extensions") };
+    let mut app = App { engine, store, tabs: Vec::new(), groups: Vec::new(), active: 0, private: false, other: 0, drop: Some([0.0, 0.0, size.width, size.height]), whiten_at: None, opening: true, own_focus: Instant::now(), ext_dir: dir.join("extensions") };
     app.apply_settings();
     app.restore_groups();
     let mut weigh_at = Instant::now() + WEIGH_EVERY;
@@ -974,6 +1056,8 @@ fn main() {
 
         if Instant::now() >= weigh_at {
             weigh_at = Instant::now() + WEIGH_EVERY;
+            #[cfg(target_os = "macos")]
+            app.sync_pages();
             if !app.engine.window.is_minimized() {
                 let proxy = app.engine.proxy.clone();
                 platform::weigh(&ui, move |renderers, total| {
@@ -1015,9 +1099,11 @@ fn main() {
                     changed = true;
                 }
                 app.record(id);
+                #[cfg(target_os = "macos")]
+                app.sync_pages();
             }
             Event::UserEvent(Msg::Popup(from, url, popup)) => {
-                if url.is_empty() || ["http", "chrome-extension://", "about:", "blob:"].iter().any(|p| url.starts_with(p)) {
+                if may_open(&url) {
                     app.open_popup(from, url, popup);
                     changed = true;
                 }
@@ -1031,6 +1117,13 @@ fn main() {
             Event::UserEvent(Msg::Loaded(id)) => {
                 if std::mem::take(&mut app.opening) {
                     let _ = ui.evaluate_script("openingDone()");
+                }
+                #[cfg(target_os = "macos")]
+                if let Some(v) = app.tabs.iter().find(|t| t.id == id).and_then(|t| t.view.as_ref()) {
+                    let proxy = app.engine.proxy.clone();
+                    platform::icon(v, move |icon| {
+                        let _ = proxy.send_event(Msg::Icon(id, icon));
+                    });
                 }
                 // Every new document starts at full volume.
                 if let Some(t) = app.tabs.iter().find(|t| t.id == id && t.volume != 100) {
@@ -1103,7 +1196,7 @@ fn main() {
                         changed = true;
                     }
                 }
-                None => platform::alert(app.engine.window.hwnd() as isize, "Dosya okunamadı."),
+                None => platform::alert(platform::handle(&app.engine.window), "Dosya okunamadı."),
             },
             Event::UserEvent(Msg::Ui(body)) => {
                 let v: serde_json::Value = serde_json::from_str(&body).unwrap_or_default();

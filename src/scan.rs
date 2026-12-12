@@ -4,6 +4,7 @@ use std::fs::File;
 use std::io::Read;
 use std::path::Path;
 
+#[cfg(windows)]
 use windows::Win32::Security::Cryptography::{
     BCRYPT_HASH_HANDLE, BCRYPT_SHA256_ALG_HANDLE, BCryptCreateHash, BCryptDestroyHash, BCryptFinishHash, BCryptHashData,
 };
@@ -20,6 +21,41 @@ pub fn page(site: &str, sha256: &str) -> Option<String> {
 }
 
 /// Read piece by piece, so a large download does not have to fit in memory.
+#[cfg(target_os = "macos")]
+pub fn sha256(path: &Path) -> Option<String> {
+    // CommonCrypto, part of the system library.
+    #[repr(C)]
+    struct Context {
+        count: [u32; 2],
+        hash: [u32; 8],
+        buffer: [u32; 16],
+    }
+    unsafe extern "C" {
+        fn CC_SHA256_Init(context: *mut Context) -> i32;
+        fn CC_SHA256_Update(context: *mut Context, data: *const u8, len: u32) -> i32;
+        fn CC_SHA256_Final(out: *mut u8, context: *mut Context) -> i32;
+    }
+    let mut file = File::open(path).ok()?;
+    let mut piece = vec![0u8; 1 << 20];
+    let mut context = Context { count: [0; 2], hash: [0; 8], buffer: [0; 16] };
+    let mut out = [0u8; 32];
+    // SAFETY: buffers are passed with their lengths; the context has the size CommonCrypto declares.
+    unsafe {
+        CC_SHA256_Init(&mut context);
+        loop {
+            match file.read(&mut piece) {
+                Ok(0) => break,
+                Ok(n) => CC_SHA256_Update(&mut context, piece.as_ptr(), n as u32),
+                Err(_) => return None,
+            };
+        }
+        CC_SHA256_Final(out.as_mut_ptr(), &mut context);
+    }
+    Some(out.iter().map(|b| format!("{b:02x}")).collect())
+}
+
+/// Read piece by piece, so a large download does not have to fit in memory.
+#[cfg(windows)]
 pub fn sha256(path: &Path) -> Option<String> {
     let mut file = File::open(path).ok()?;
     let mut piece = vec![0u8; 1 << 20];
