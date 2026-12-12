@@ -93,4 +93,6 @@ fn main() {
     let out = Path::new(&env::var("OUT_DIR").expect("OUT_DIR")).join("icon.res");
     fs::write(&out, res).expect("icon.res");
     println!("cargo:rustc-link-arg-bins={}", out.display());
+    // Libraries the program needs are taken from Windows only, never from a file lying next to it (often Downloads).
+    println!("cargo:rustc-link-arg-bins=/DEPENDENTLOADFLAG:0x800");
 }
